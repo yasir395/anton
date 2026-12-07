@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Knowledge update",
+  "description": "The Architect's answer once the service docs are updated; the pipeline applies repo_map_changes after every gate.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "repo_map_changes"],
+  "properties": {
+    "summary": {
+      "description": "What the docs now record; it becomes the commit message.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "repo_map_changes": {
+      "description": "Edits to repo-map.yaml, empty if none.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["service", "field", "value"],
+        "properties": {
+          "service": {"type": "string", "minLength": 1},
+          "field": {"type": "string", "minLength": 1},
+          "value": {
+            "description": "The field's new value, of the type the repo map gives that field."
+          }
+        }
+      }
+    }
+  }
+}

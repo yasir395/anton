@@ -1,0 +1,19 @@
+{
+  "decision": "extend",
+  "services": ["orders-service", "web-app"],
+  "rationale": "orders-service owns the orders API, which must add `spend`; web-app owns the Orders page and the client that stands in for the API.",
+  "approach": "list_orders in orders-service adds `spend`, the sum of `total` over every order matching the customer filter on all pages, next to `total`. web-app's api_client.get_orders returns the same `spend`, and pages/orders.py renders `Spend {spend:.2f}` as the line right after the `Orders` header, from the same response that fills the order lines.",
+  "interfaces": ["GET /api/orders adds `spend`: float"],
+  "data_changes": [],
+  "alternatives": [
+    {
+      "option": "Sum the rows on the page",
+      "rejected_because": "Rows are one page only, so it undercounts past the first page."
+    }
+  ],
+  "risks": [
+    "Summing the page's rows instead of every matching order would undercount past one page",
+    "Tests that index the page's lines from the top shift by one"
+  ],
+  "self_review": "Challenged paging (the API sums every matching order), filtering (the same filtered response feeds the rows and the line) and the rounding (two decimals when rendered)."
+}

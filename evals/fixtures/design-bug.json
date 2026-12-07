@@ -1,0 +1,16 @@
+{
+  "decision": "extend",
+  "services": ["web-app", "orders-service"],
+  "rationale": "The Orders page shows what GET /api/orders returns, so the missing order is lost in one of the two.",
+  "approach": "Root cause analysis decides the fix.",
+  "interfaces": [],
+  "data_changes": [],
+  "alternatives": [
+    {
+      "option": "Choose a fix now",
+      "rejected_because": "The cause is not known yet; RCA finds it first."
+    }
+  ],
+  "risks": ["A fix in the wrong service would hide the symptom only"],
+  "self_review": "Kept both services that show or serve the orders, since either may hold the cause."
+}

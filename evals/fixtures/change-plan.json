@@ -1,0 +1,22 @@
+{
+  "complexity": "low",
+  "changes": [
+    {
+      "service": "web-app",
+      "path": "pages/orders.py",
+      "action": "modify",
+      "symbols": ["render"],
+      "current": "render() fetches one page of orders and returns the `Orders` header followed by one line per order on that page.",
+      "change": "Insert `Showing {response['total']} orders` right after the header, using the response's `total`, never the page's row count."
+    },
+    {
+      "service": "web-app",
+      "path": "tests/test_orders_page.py",
+      "action": "modify",
+      "symbols": ["test_lists_every_order", "test_filters_by_customer"],
+      "current": "Tests the order lines, unfiltered and filtered by customer.",
+      "change": "Add tests for the count line: unfiltered, filtered, no matches (N=0), and more orders than one page."
+    }
+  ],
+  "risks": ["Other tests that index the page's lines from the top would shift by one"]
+}

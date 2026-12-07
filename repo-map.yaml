@@ -1,0 +1,141 @@
+# Every service the pipeline may change. The Design stage routes each ticket
+# by matching its scope against `owns`, so keep `owns` to the domain concepts
+# only that service owns.
+#
+# Fill it in by hand or have an agent draft it from your repos; either way
+# it must match validation/repo-map-schema.json, which the pipeline checks
+# at startup. Per service:
+#   repo            (required) clone URL
+#   base_branch     (optional) the branch tickets start from and pull
+#                   requests target, e.g. dev; default: the repo's default
+#                   branch
+#   responsibility  (required) one sentence: what the service is for
+#   owns            (required) domain concepts it owns, e.g. [orders]
+#   test_command    (optional) runs its whole test suite, e.g. uv run pytest;
+#                   needed for every service a ticket changes: the pipeline
+#                   runs it before and after the change
+#   lint_command    (optional) runs its linter; the Developer may run it
+#   integration_command  (optional) runs its integration tests, the ones
+#                   too long for test_command; the pipeline runs it once,
+#                   before the pull requests, when a ticket changed the
+#                   service
+#   dev_commands    (optional) command prefixes the Developer and RCA may
+#                   run for focused checks, e.g. [go test, gofmt]
+#   language, depends_on, api  (optional)
+#
+# The pipeline edits this file itself when a human approves a knowledge
+# update that proposes changes; it keeps this header and rewrites the rest.
+#
+
+services:
+  ps-platform-backend:
+    repo: https://github.com/Purple-Sphere-Inc/ps-platform-backend.git
+    base_branch: dev
+    language: python
+    responsibility: "Platform API for internal staff: customer and tenant onboarding, facility and access-control configuration, staff IAM, and the device and facility inventory other services look up."
+    owns: [customer-onboarding, tenant-provisioning, facility-configuration, access-control-configuration, staff-user-auth, device-inventory]
+    depends_on: [postgres, redis, celery, s3, smtp-email, ps-analytics-backend]
+    api: "REST /api/v1/ob/{auth,users,customers,configuration,dashboard,reference,facilities,requests,search}/*, /api/v1/notifications/*; internal REST /internal/v1/*"
+    test_command: "uv run pytest --cov"
+    lint_command: "uv run ruff check . && uv run ruff format --check . && uv run mypy app/"
+    dev_commands: ["uv run pytest", "uv run ruff", "uv run mypy"]
+  ps-analytics-backend:
+    repo: https://github.com/Purple-Sphere-Inc/ps-analytics-backend.git
+    language: go
+    responsibility: "Analytics API behind the dashboards: serves alarm, systems-health and risk data from the gold and silver layers, alarm and escalation policy configuration, report job requests, and the chat tool API Sera calls."
+    owns: [alarm-policies, escalation-policies, dashboard-data-api, systems-health-insights, risk-dashboard-data, report-job-requests, chat-tool-api]
+    depends_on: [postgres, redis, sqs, s3, ps-platform-backend, notification-api-service, reports-service]
+    api: "REST /api/v1/* and /api/v2/* (dashboards, configuration/alarm, auth, users, insights); internal REST /internal/v1/* and /internal/v1/chat/*; publishes report jobs to SQS"
+    test_command: "docker run --rm -v .:/src -v ps-analytics-gomod:/go/pkg/mod -v ps-analytics-gocache:/root/.cache/go-build -w /src golang:1.26 go test -short ./..."
+    lint_command: "golangci-lint run"
+    dev_commands: ["go test", "go vet -tags=integration ./...", "gofmt", "golangci-lint run", "swag init", "swag fmt"]
+  reports-service:
+    repo: https://github.com/Purple-Sphere-Inc/reports-service.git
+    language: python
+    responsibility: "SQS-triggered Lambda that turns report jobs into CSV exports on S3 with a 24-hour link, and shares them by email through notification-api-service."
+    owns: [report-export, report-sharing, csv-generation, report-request-status]
+    depends_on: [postgres, sqs, s3, secrets-manager, ps-analytics-backend, ps-platform-backend, notification-api-service]
+    api: "Lambda consumer of SQS queue reports-service-requests-<stage>: {report_id, action: export|share, report_type, facility_id, filters, recipient_email}; report logic mirrors ps-analytics-backend (LAMBDA-SYNC)"
+    test_command: "uv run pytest"
+    lint_command: "uv run ruff check ."
+    dev_commands: ["uv run pytest", "uv run ruff", "uv run mypy"]
+  notification-api-service:
+    repo: https://github.com/Purple-Sphere-Inc/notification-api-service.git
+    language: python
+    responsibility: "Internal notification API: takes HMAC-signed requests, renders typed templates, records them in an outbox, and a dispatcher worker delivers email through AWS SES."
+    owns: [notification-types, notification-templates, notification-delivery, notification-outbox, recipient-preferences, notification-dedup]
+    depends_on: [postgres, ses, secrets-manager]
+    api: "REST POST /v1/notifications, POST /v1/notifications/bulk, GET /v1/notifications/{id}, GET /health (HMAC auth); outbox dispatcher worker"
+    test_command: "docker compose up -d --wait postgres && uv run --extra dev pytest"
+  analytics-background-service:
+    repo: https://github.com/Purple-Sphere-Inc/analytics-background-service.git
+    language: python
+    responsibility: "Scheduled analytics jobs: escalate unacknowledged alarms with notifications, compute facility risk scores from gold ML output, and build Risk Sentinel summaries."
+    owns: [alarm-escalation-sweep, alarm-escalation-state, facility-risk-scores, risk-sentinel-summaries]
+    depends_on: [postgres, ps-analytics-backend, ps-platform-backend, notification-api-service]
+    api: "No inbound API: cron batch jobs (analytics-alarm-escalation-notification, risk-score-calculator, risk-summary-builder) writing dashboard tables and calling ps-analytics-backend and notification-api-service"
+    test_command: "uv run --directory analytics-alarm-escalation-notification pytest && uv run --directory risk-score-calculator pytest && uv run --directory risk-summary-builder pytest"
+    lint_command: "uv run --directory analytics-alarm-escalation-notification ruff check && uv run --directory risk-score-calculator ruff check && uv run --directory risk-summary-builder ruff check"
+    dev_commands: ["uv run pytest", "uv run ruff", "uv run mypy"]
+  lenel-data-pipeline:
+    repo: https://github.com/Purple-Sphere-Inc/lenel-data-pipeline.git
+    language: python
+    responsibility: "Airflow DAGs and services that ingest Lenel OnGuard data (batch REST and realtime WebSocket) through the S3 landing zone into bronze Postgres, and build the legacy Lenel-only silver_lenel and gold layers."
+    owns: [lenel-bronze-ingestion, lenel-realtime-subscription, legacy-silver-lenel, legacy-gold-domains, alarm-policy-sync]
+    depends_on: [postgres, s3, airflow, lenel-onguard, ps-analytics-backend, ps-platform-backend]
+    api: "pulls OnGuard REST and WebSocket, writes s3://purplesphere-landingzone and bronze.lnl_* tables, builds silver_lenel.silver_<domain>_* and legacy gold tables"
+    test_command: "uv run --no-project --with-requirements requirements.txt --with-requirements requirements-test.txt pytest tests"
+    dev_commands: ["uv run pytest", "uv run ruff", "uv run mypy"]
+  silver-data-pipeline:
+    repo: https://github.com/Purple-Sphere-Inc/silver-data-pipeline.git
+    language: python
+    responsibility: "Conformed, vendor-neutral silver layer: vendor adapters turn Lenel and IDCube bronze into one silver schema, and conformed gold aggregates are built from it, run as Airflow DAGs."
+    owns: [conformed-silver-schema, vendor-adapters, event-registry, silver-gold-migrations, conformed-gold-aggregates, gold-parity-checks]
+    depends_on: [postgres, mysql, airflow, lenel-data-pipeline, ps-platform-backend, ps-analytics-backend]
+    api: "reads bronze.lnl_* and IDCube bronze, writes schemas silver and silver_ref (Alembic) and gold (alembic -n gold); exposes the v_event_list view"
+    test_command: "(docker start silver-test-pg || docker run -d --name silver-test-pg -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:55432:5432 postgres:16-alpine -c max_locks_per_transaction=512) && docker exec silver-test-pg sh -c \"until pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done\" && uv run --no-project --python 3.11 --with-requirements requirements.txt --with-requirements requirements-test.txt pytest tests -q"
+  lenel-kafka-producer:
+    repo: https://github.com/Purple-Sphere-Inc/lenel-kafka-producer.git
+    language: python
+    responsibility: "Per-facility service that pulls Lenel OnGuard data (batch REST and realtime WebSocket) and publishes it to that facility's Kafka topic."
+    owns: [onguard-client-sdk, lenel-kafka-publishing, facility-topic-naming, producer-watermark-state]
+    depends_on: [kafka, lenel-onguard, otel-collector]
+    api: "produces JSON envelopes to Kafka topic {tenant_id}_{facility_id}_{pacs_provider}"
+  kafka-consumer:
+    repo: https://github.com/Purple-Sphere-Inc/kafka-consumer.git
+    language: python
+    responsibility: "Consumes the per-facility access-control Kafka topics, lands each batch in S3 as JSON Lines and writes it to bronze Postgres, committing offsets only after both succeed."
+    owns: [kafka-batch-offset-commit, s3-landing-layout, bronze-sink-routing, acs-access-allowlist]
+    depends_on: [kafka, s3, postgres, lenel-kafka-producer, otel-collector]
+    api: "consumes Kafka topics {tenant}_{facility}_{acs}, writes S3 JSONL keyed by partition and offset range, inserts into bronze.* tables (Lenel, IDCube)"
+    test_command: "uv run --no-project --with-requirements requirements.txt --with pytest pytest tests"
+    dev_commands: ["uv run pytest", "uv run ruff", "uv run mypy"]
+  sera:
+    repo: https://github.com/Purple-Sphere-Inc/sera.git
+    language: python
+    responsibility: "Sera, the conversational AI assistant: chatbot-api runs the LLM loop, sessions and SSE streaming, and calls mcp-server, which exposes analytics tools over MCP."
+    owns: [chat-sessions, conversation-orchestration, mcp-tool-catalog, chat-actions, briefings, chat-feedback]
+    depends_on: [postgres, redis, ps-analytics-backend, anthropic, openai, google-genai, langfuse]
+    api: "REST + SSE (chatbot-api, FastAPI); MCP over HTTP (mcp-server)"
+    test_command: "uv run --directory chatbot-api pytest --cov && uv run --directory mcp-server pytest --cov"
+    lint_command: "uv run --directory chatbot-api ruff check . && uv run --directory chatbot-api ruff format --check . && uv run --directory mcp-server ruff check . && uv run --directory mcp-server ruff format --check ."
+    dev_commands: ["uv run pytest", "uv run ruff", "uv run mypy"]
+  risk-sentinel:
+    repo: https://github.com/Purple-Sphere-Inc/Risk-Sentinel.git
+    language: python
+    responsibility: "Batch risk sentinels that read the gold warehouse, score facilities, devices and people on Likelihood x Impact x Exposure, and write the results back to gold."
+    owns: [lie-risk-model, alarm-policy-coverage, dormant-credentials, dormant-readers, dormant-users, stuck-inside-detection]
+    depends_on: [postgres, ps-analytics-backend]
+    api: "CLI batch jobs, one package per sentinel (Alarm Management, Dormant Cred, Dormant Reader, Dormant User, Stuck Inside) on the shared risk_runlog; no network API"
+    test_command: "uv run --no-project --directory risk_runlog --with-editable . python -m unittest discover -s tests && uv run --no-project --directory \"Alarm Management\" --with-editable ../risk_runlog --with-editable . python -m unittest discover -s tests && uv run --no-project --directory \"Dormant Cred\" --with-editable ../risk_runlog --with-editable . python -m unittest discover -s tests && uv run --no-project --directory \"Dormant Reader\" --with-editable ../risk_runlog --with-requirements requirements.txt python -m unittest discover && uv run --no-project --directory \"Dormant User\" --with-editable ../risk_runlog --with-editable . python -m unittest discover -s tests && uv run --no-project --directory \"Stuck Inside\" --with-editable ../risk_runlog --with-editable . python -m unittest discover -s tests"
+    lint_command: "uv run --no-project --directory \"Stuck Inside\" --with ruff ruff check ."
+    dev_commands: ["uv run pytest", "uv run ruff", "uv run mypy"]
+  fe-poc:
+    repo: https://github.com/Purple-Sphere-Inc/fe-poc.git
+    language: typescript
+    responsibility: "The PurpleSphere web dashboard (static-export Next.js): per-domain vision dashboards for access-control analytics, plus configuration, privileges, reports and sign-in."
+    owns: [dashboard-ui, dashboard-layout-config, facility-scope-selection, sign-in-ui, report-export-ui, ask-sera-panel]
+    depends_on: [ps-analytics-backend]
+    api: "web UI, static export (App Router routes such as /alarm-vision, /system-vision, /login)"
+    test_command: "npm ci && npx tsc --noEmit && npm run lint && npm run build"
+    lint_command: "npm run lint"

@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Ticket spec",
+  "description": "spec.json: the contract every stage after Spec reads. The ticket's id, title and type stay on the Ticket and are not repeated here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "acceptance_criteria",
+    "in_scope",
+    "out_of_scope",
+    "technical_notes"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "acceptance_criteria": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "in_scope": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "out_of_scope": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1}
+    },
+    "technical_notes": {
+      "type": "string"
+    },
+    "reproduction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["steps", "expected", "actual"],
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "expected": {"type": "string", "minLength": 1},
+        "actual": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

@@ -1,0 +1,217 @@
+"""A retrospective of each ticket's run: `uv run python -m src.retro`.
+
+Reads the event log and prints, per ticket, where the time went, how often
+each stage ran and every anomaly. Findings worth fixing go in
+docs/improvements.md, the ledger of what was learned and what is still open.
+
+Usage: `python -m src.retro [days] [title or id part]`, default 7 days.
+"""
+
+import collections
+from collections import abc
+import datetime
+import json
+import pathlib
+import sqlite3
+import sys
+
+from src import logs
+
+# A check slower than this is worth a look, e.g. a suite without a cache.
+SLOW_CHECK_MS = 5 * 60_000
+DETAIL_CHARS = 90
+
+
+def _halt(event: dict) -> str:
+    return "halted: " + event.get("reason", "")
+
+
+def _agent_error(event: dict) -> str | None:
+    return f"agent error: {event['error']}" if event.get("error") else None
+
+
+def _rejected(event: dict) -> str | None:
+    # A verdict read back from scratch ran no agent; it is not a new one.
+    if event.get("approved") or not event.get("agent_duration_ms"):
+        return None
+    return f"{event.get('gate')} gate rejected"
+
+
+def _slow(event: dict) -> str | None:
+    if event.get("duration_ms", 0) < SLOW_CHECK_MS:
+        return None
+    return f"slow check: {event.get('check')}"
+
+
+def _answer(event: dict) -> str | None:
+    return None if event.get("passed") else "answer check failed"
+
+
+# What counts as an anomaly: the event, and what it is called (None: fine).
+ANOMALIES: dict[str, abc.Callable[[dict], str | None]] = {
+    "pipeline_halted": _halt,
+    "ticket_failed": _halt,
+    "agent_finished": _agent_error,
+    "gate_verdict": _rejected,
+    "check_finished": _slow,
+    "answer_checked": _answer,
+    "stage_waiting": lambda e: f"asked {e.get('question_count')} question(s)",
+    "stage_loop_back": lambda e: f"sent back to {e.get('retry')}",
+    "agent_crashed": lambda e: "agent crashed, run again",
+    "git_fetch_retried": lambda e: "git fetch failed, tried again",
+    "simplify_reverted": lambda e: "cleanup broke a check, undone",
+}
+# After these the ticket waits for a person until `ticket_resumed`.
+WAITS = {
+    "stage_waiting": "answers",
+    "pipeline_halted": "on hold",
+    "ticket_failed": "on hold",
+}
+
+
+def _minutes(ms: float) -> str:
+    return f"{ms / 60_000:.0f}"
+
+
+class Retro:
+    """One ticket's events, summed up."""
+
+    def __init__(self, events: list[dict]) -> None:
+        self.events = events
+        self.title = next(
+            (e["ticket_title"] for e in events if e.get("ticket_title")),
+            events[0]["ticket_id"],
+        )
+
+    def _time(self, event: dict) -> datetime.datetime:
+        return datetime.datetime.fromisoformat(event["ts"])
+
+    def waits(self) -> collections.Counter:
+        """Returns the milliseconds spent waiting for a person, by reason."""
+        waited: collections.Counter = collections.Counter()
+        since = None
+        for event in self.events:
+            if event["event"] in WAITS:
+                since = (WAITS[event["event"]], self._time(event))
+            elif event["event"] == "ticket_resumed" and since:
+                reason, start = since
+                waited[reason] += int(
+                    (self._time(event) - start).total_seconds() * 1000
+                )
+                since = None
+        return waited
+
+    def stages(self) -> dict[str, collections.Counter]:
+        """Returns each stage's runs and milliseconds; reused runs excluded."""
+        stages: dict[str, collections.Counter] = collections.defaultdict(
+            collections.Counter
+        )
+        for event in self.events:
+            if event["event"] != "stage_finished":
+                continue
+            if not event.get("agent_duration_ms") and event.get("success"):
+                continue
+            stage = stages[event.get("stage") or "?"]
+            stage["runs"] += 1
+            stage["ok"] += bool(event.get("success"))
+            stage["ms"] += event.get("duration_ms") or 0
+            stage["agent_ms"] += event.get("agent_duration_ms") or 0
+        return stages
+
+    def checks(self) -> collections.Counter:
+        """Returns the milliseconds each check took in all, and its runs."""
+        checks: collections.Counter = collections.Counter()
+        for event in self.events:
+            if event["event"] == "check_finished" and not event.get("cached"):
+                checks[event["check"]] += event.get("duration_ms") or 0
+        return checks
+
+    def anomalies(self) -> collections.Counter:
+        """Returns how often each (stage, anomaly) happened."""
+        found: collections.Counter = collections.Counter()
+        for event in self.events:
+            name = ANOMALIES.get(event["event"], lambda _: None)(event)
+            if name:
+                detail = " ".join(name.split())[:DETAIL_CHARS]
+                found[(event.get("stage") or "-", detail)] += 1
+        return found
+
+    def render(self) -> str:
+        """Returns the retrospective as Markdown."""
+        elapsed = (
+            self._time(self.events[-1]) - self._time(self.events[0])
+        ).total_seconds() * 1000
+        stages = self.stages()
+        worked = sum(stage["ms"] for stage in stages.values())
+        lines = [
+            f"## {self.title}",
+            f"Elapsed {elapsed / 3_600_000:.1f} h; stages worked"
+            f" {worked / 3_600_000:.1f} h; waited for a person: "
+            + (
+                ", ".join(
+                    f"{reason} {ms / 3_600_000:.1f} h"
+                    for reason, ms in self.waits().most_common()
+                )
+                or "never"
+            ),
+            "",
+            "| Stage | Runs | Succeeded | Minutes | Agent minutes |",
+            "|---|---|---|---|---|",
+        ]
+        lines += [
+            f"| {name} | {stage['runs']} | {stage['ok']}"
+            f" | {_minutes(stage['ms'])} | {_minutes(stage['agent_ms'])} |"
+            for name, stage in sorted(
+                stages.items(), key=lambda item: -item[1]["ms"]
+            )
+        ]
+        checks = self.checks()
+        if checks:
+            lines += ["", "Checks, minutes in all: "] + [
+                f"- {name}: {_minutes(ms)}" for name, ms in checks.most_common()
+            ]
+        lines += ["", "| Times | Stage | Anomaly |", "|---|---|---|"]
+        lines += [
+            f"| {count} | {stage} | {name} |"
+            for (stage, name), count in self.anomalies().most_common()
+        ]
+        return "\n".join(lines) + "\n"
+
+
+def retros(
+    db_path: pathlib.Path, since: datetime.datetime, match: str = ""
+) -> list[Retro]:
+    """Returns a retrospective per ticket with events after `since`.
+
+    Pull request reviews are not tickets and are left out.
+    """
+    with sqlite3.connect(db_path) as db:
+        rows = db.execute(
+            "SELECT data FROM events WHERE ts >= ? AND ticket_id IS NOT NULL"
+            " AND ticket_id NOT LIKE 'https://%' ORDER BY id",
+            (since.isoformat(sep=" "),),
+        ).fetchall()
+    by_ticket: dict[str, list[dict]] = collections.defaultdict(list)
+    for (data,) in rows:
+        event = json.loads(data)
+        by_ticket[event["ticket_id"]].append(event)
+    found = [Retro(events) for events in by_ticket.values()]
+    return [
+        retro
+        for retro in found
+        if match.lower()
+        in f"{retro.title} {retro.events[0]['ticket_id']}".lower()
+    ]
+
+
+def main() -> None:
+    """Prints the retrospectives; see the module docstring."""
+    days = int(sys.argv[1]) if len(sys.argv) > 1 else 7
+    match = sys.argv[2] if len(sys.argv) > 2 else ""  # noqa: PLR2004
+    since = datetime.datetime.now() - datetime.timedelta(days=days)
+    for retro in retros(logs.EVENTS_DB, since, match):
+        print(retro.render())
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Repo map",
+  "description": "repo-map.yaml: every service the pipeline may change, keyed by service name. The Design stage routes a ticket by matching its scope against each service's `owns`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["services"],
+  "properties": {
+    "services": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"pattern": "^[a-z0-9][a-z0-9-]*$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repo", "responsibility", "owns"],
+        "properties": {
+          "repo": {
+            "description": "Clone URL of the service's repository.",
+            "type": "string",
+            "minLength": 1
+          },
+          "language": {"type": "string", "minLength": 1},
+          "base_branch": {
+            "description": "The branch tickets start from and pull requests target, e.g. dev. Defaults to the repository's default branch.",
+            "type": "string",
+            "minLength": 1
+          },
+          "responsibility": {
+            "description": "One sentence: what the service is for.",
+            "type": "string",
+            "minLength": 1
+          },
+          "owns": {
+            "description": "Domain concepts only this service owns, e.g. orders, invoices.",
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "minLength": 1}
+          },
+          "depends_on": {
+            "description": "Datastores, services and third parties it uses.",
+            "type": "array",
+            "items": {"type": "string", "minLength": 1}
+          },
+          "test_command": {
+            "description": "Runs the service's whole test suite from its repo root, e.g. uv run pytest. The pipeline runs it for the baseline and after Code; exit 0 means pass. Code may run it too.",
+            "type": "string",
+            "minLength": 1
+          },
+          "lint_command": {
+            "description": "Runs the service's linter from its repo root, e.g. uv run ruff check. Code may run it.",
+            "type": "string",
+            "minLength": 1
+          },
+          "integration_command": {
+            "description": "Runs the service's integration tests from its repo root, the ones too long for test_command. The pipeline runs it once a ticket's code passed review, before the pull requests, for the services the ticket changed; exit 0 means pass. Agents never run it.",
+            "type": "string",
+            "minLength": 1
+          },
+          "dev_commands": {
+            "description": "Command prefixes the Developer and RCA may run from the service's folder, e.g. go test, for focused checks.",
+            "type": "array",
+            "items": {"type": "string", "minLength": 1}
+          },
+          "api": {
+            "description": "Its public interface, e.g. REST, /v1/orders/*.",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Change plan",
+  "description": "change-plan.json: what the Code stage will change, found by reading the code first (design rule 4).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["changes", "complexity"],
+  "properties": {
+    "complexity": {
+      "description": "How hard the Code stage's work is. low: mechanical and fully specified by this plan; medium: some judgment within known patterns; high: subtle logic, concurrency, security or unclear code.",
+      "enum": ["low", "medium", "high"]
+    },
+    "changes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["service", "path", "action", "symbols", "current", "change"],
+        "properties": {
+          "service": {"type": "string", "minLength": 1},
+          "path": {
+            "description": "File path relative to the service's repo root.",
+            "type": "string",
+            "minLength": 1
+          },
+          "action": {"enum": ["modify", "create", "delete"]},
+          "symbols": {
+            "description": "Functions, classes or other symbols touched.",
+            "type": "array",
+            "items": {"type": "string", "minLength": 1}
+          },
+          "current": {
+            "description": "What the code does now, as read; empty for a new file.",
+            "type": "string"
+          },
+          "change": {
+            "description": "What will change and why.",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "risks": {
+      "description": "Behaviour the change could break, e.g. other callers.",
+      "type": "array",
+      "items": {"type": "string", "minLength": 1}
+    },
+    "contracts": {
+      "description": "Every interface between the services this plan changes; required when it changes more than one, [] when their changes do not interact. Developers code each service at the same time against these. Effects on systems outside the plan go in risks.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["provider", "consumers", "kind", "name", "definition"],
+        "properties": {
+          "provider": {"type": "string", "minLength": 1},
+          "consumers": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "minLength": 1}
+          },
+          "kind": {"enum": ["http", "event", "function", "schema"]},
+          "name": {
+            "description": "E.g. GET /api/orders, an event's topic, a function's name.",
+            "type": "string",
+            "minLength": 1
+          },
+          "definition": {
+            "description": "The exact interface: request and response, or payload, with field names and types, and its errors.",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

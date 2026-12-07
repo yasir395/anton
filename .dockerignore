@@ -1,0 +1,16 @@
+# Secrets come from env_file at run time, never from the image.
+.env
+.env.*
+!.env.example
+# Runtime state lives in volumes.
+.sdlc/
+.git/
+.venv/
+.claude/
+.gitnexus/
+**/__pycache__/
+.pytest_cache/
+.ruff_cache/
+tests/
+.idea/
+.vscode/

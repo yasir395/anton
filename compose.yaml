@@ -1,0 +1,33 @@
+# Copy .env.example to .env and fill it in, then `docker compose up -d`.
+# See the README's "Docker" section.
+services:
+  poller:
+    build: .
+    image: ai-sdlc
+    env_file: .env
+    volumes:
+      - sdlc:/app/.sdlc
+      # Claude Code's sessions, so a rerun can resume one.
+      - claude:/home/sdlc/.claude
+      - ./config.toml:/app/config.toml:ro
+      # Writable: Knowledge Update applies its edits here.
+      - ./repo-map.yaml:/app/repo-map.yaml
+    restart: unless-stopped
+
+  dashboard:
+    image: ai-sdlc
+    command: ["python", "-m", "src.dashboard"]
+    environment:
+      DASHBOARD_HOST: 0.0.0.0
+    # Published on this machine only.
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - sdlc:/app/.sdlc
+    depends_on:
+      - poller
+    restart: unless-stopped
+
+volumes:
+  sdlc:
+  claude:

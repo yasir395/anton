@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Review",
+  "description": "A Reviewer's findings on a diff: the pipeline's Review stage and the GitHub pull-request reviewer both answer it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "findings",
+    "recommendation"
+  ],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "severity",
+          "verified",
+          "file",
+          "line",
+          "problem",
+          "fix"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "severity": {
+            "description": "Critical: data loss, security, crash, wrong results in prod. High: incorrect behaviour users will hit. Medium: edge-case bugs, performance, contract or doc drift. Low: cleanup, duplication, style.",
+            "enum": [
+              "Critical",
+              "High",
+              "Medium",
+              "Low"
+            ]
+          },
+          "verified": {
+            "description": "True only when confirmed by reading the surrounding code; otherwise the finding is plausible.",
+            "type": "boolean"
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "problem": {
+            "description": "What is wrong and the concrete failure scenario.",
+            "type": "string",
+            "minLength": 1
+          },
+          "fix": {
+            "description": "A concrete change, with a short snippet when it fits.",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "recommendation": {
+      "description": "One line: what to fix before merging.",
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

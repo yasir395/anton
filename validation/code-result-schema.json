@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Code result",
+  "description": "The Developer's answer once the code is written; the pipeline commits the changes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary"],
+  "properties": {
+    "summary": {
+      "description": "What changed and why; it becomes the commit message.",
+      "type": "string",
+      "pattern": "\\S"
+    }
+  }
+}

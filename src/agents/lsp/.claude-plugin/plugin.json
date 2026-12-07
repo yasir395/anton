@@ -1,0 +1,21 @@
+{
+  "name": "sdlc-lsp",
+  "description": "Language servers for the pipeline's agents (Step 13).",
+  "lspServers": {
+    "pyright": {
+      "command": "pyright-langserver",
+      "args": ["--stdio"],
+      "extensionToLanguage": {".py": "python"}
+    },
+    "gopls": {
+      "command": "gopls",
+      "extensionToLanguage": {".go": "go"},
+      "env": {"GOTOOLCHAIN": "local"}
+    },
+    "typescript": {
+      "command": "typescript-language-server",
+      "args": ["--stdio"],
+      "extensionToLanguage": {".ts": "typescript", ".tsx": "typescriptreact"}
+    }
+  }
+}

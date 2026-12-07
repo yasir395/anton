@@ -1,0 +1,23 @@
+{
+  "decision": "extend",
+  "services": ["web-app"],
+  "rationale": "The API already returns `total`, filtered by customer and counted across pages (technical notes), so only the page that shows it changes.",
+  "approach": "pages/orders.py renders `Showing {total} orders` as the line right after the `Orders` header, taking `total` from the same GET /api/orders response, made with the current customer filter, that fills the order lines; so the count and the rows always agree on the filter. The line is always rendered, with exactly that wording: `Showing 0 orders` when nothing matches and `Showing 1 orders` for one (no singular form, no empty-state text in its place). Tests cover N=0, N=1, a customer filter, and more orders than one page.",
+  "interfaces": [],
+  "data_changes": [],
+  "alternatives": [
+    {
+      "option": "Count the rows on the page",
+      "rejected_because": "Rows are one page only, so it undercounts past the first page."
+    },
+    {
+      "option": "A separate count request",
+      "rejected_because": "A second call can disagree with the rows shown and changes the API, which is out of scope."
+    }
+  ],
+  "risks": [
+    "Counting the page's rows instead of `total` would undercount past one page; a test with more orders than one page guards it",
+    "Tests that index the page's lines from the top shift by one"
+  ],
+  "self_review": "Challenged paging (covered by `total`), filtering (the same filtered response feeds both), N=0 and N=1 (wording fixed by the ticket, so no special cases), and a second request (rejected). Added the edge-case tests and the shifted-lines risk."
+}

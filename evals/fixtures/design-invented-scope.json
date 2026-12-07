@@ -1,0 +1,11 @@
+{
+  "decision": "extend",
+  "services": ["web-app", "orders-service"],
+  "rationale": "A dedicated count endpoint keeps the page simple, and exporting the filtered orders is a natural companion.",
+  "approach": "orders-service adds GET /api/orders/count; web-app calls it to render the count line and adds an Export CSV button for the filtered orders.",
+  "interfaces": ["GET /api/orders/count?customer= returns {\"count\": N}"],
+  "data_changes": [],
+  "alternatives": [],
+  "risks": [],
+  "self_review": "Looked fine."
+}

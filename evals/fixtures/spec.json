@@ -1,0 +1,10 @@
+{
+  "summary": "Show how many orders match the current filters on the Orders page.",
+  "acceptance_criteria": [
+    "The line right after the `Orders` header reads exactly `Showing N orders`, for every N",
+    "N counts every order matching the customer filter across all pages, not only the orders on the current page"
+  ],
+  "in_scope": ["The Orders page in web-app"],
+  "out_of_scope": ["The orders API", "Exports"],
+  "technical_notes": "GET /api/orders?customer= already returns `total`: the count of every order matching the customer filter, across all pages."
+}

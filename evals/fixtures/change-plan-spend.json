@@ -1,0 +1,55 @@
+{
+  "complexity": "medium",
+  "changes": [
+    {
+      "service": "orders-service",
+      "path": "app.py",
+      "action": "modify",
+      "symbols": ["list_orders"],
+      "current": "list_orders returns one page of the orders matching the customer filter, and `total`, their count across all pages.",
+      "change": "Also return `spend`: the sum of `total` over every matching order on all pages."
+    },
+    {
+      "service": "orders-service",
+      "path": "tests/test_app.py",
+      "action": "modify",
+      "symbols": ["test_total_counts_every_page"],
+      "current": "Tests `total` across pages, with orders that have no `total` field.",
+      "change": "Give its orders a `total`; add tests for `spend`: filtered, across pages, and 0 with no match."
+    },
+    {
+      "service": "web-app",
+      "path": "api_client.py",
+      "action": "modify",
+      "symbols": ["get_orders"],
+      "current": "Stands in for GET /api/orders: one page of matching orders and `total`.",
+      "change": "Also return `spend`, as the API now does."
+    },
+    {
+      "service": "web-app",
+      "path": "pages/orders.py",
+      "action": "modify",
+      "symbols": ["render"],
+      "current": "Renders the `Orders` header, then one line per order on the page.",
+      "change": "Insert `Spend {spend:.2f}` right after the header, from the response's `spend`."
+    },
+    {
+      "service": "web-app",
+      "path": "tests/test_orders_page.py",
+      "action": "modify",
+      "symbols": [],
+      "current": "Tests the order lines, unfiltered and filtered.",
+      "change": "Add tests for the spend line: unfiltered, filtered and more orders than one page."
+    }
+  ],
+  "risks": ["Tests that index the page's lines from the top shift by one"],
+  "contracts": [
+    {
+      "provider": "orders-service",
+      "consumers": ["web-app"],
+      "kind": "http",
+      "name": "GET /api/orders",
+      "definition": "Adds \"spend\": float, the sum of `total` over every order matching the customer filter on all pages, next to \"total\"."
+    }
+  ]
+}

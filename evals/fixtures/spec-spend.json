@@ -1,0 +1,10 @@
+{
+  "summary": "Show how much the orders matching the current filters are worth, on the Orders page.",
+  "acceptance_criteria": [
+    "GET /api/orders returns `spend`: the sum of `total` over every order matching the customer filter, across all pages",
+    "The line right after the `Orders` header reads exactly `Spend X.XX`, X.XX being `spend` with two decimals"
+  ],
+  "in_scope": ["GET /api/orders in orders-service", "The Orders page in web-app"],
+  "out_of_scope": ["Exports"],
+  "technical_notes": "web-app's api_client.get_orders stands in for GET /api/orders: it returns what the API returns, so it gains `spend` too."
+}

@@ -1,0 +1,125 @@
+# Orchestrator settings. Secrets live in .env, never here.
+
+# Seconds between polls for a new Todo ticket.
+poll_interval = 60
+
+# The services the pipeline may change (see the file's header), relative to
+# this file.
+repo_map = "repo-map.yaml"
+
+# Where the services are cloned, one folder each, relative to this file.
+repos_dir = ".sdlc/repos"
+
+# The GitHub organisation whose pull requests the PR reviewer answers.
+github_org = "Purple-Sphere-Inc"
+
+# A disabled gate auto-passes. New-service designs, change plans across
+# services and knowledge updates always need a human.
+[gates.senior_agent]
+enabled = true
+
+[gates.human]
+enabled = true
+
+# Three roles run the pipeline, one block per step so each can pick its
+# model: the Architect (design, orientation, knowledge_update), the
+# Developer (code) and the Reviewer (review, senior_agent, pr_review).
+#
+# Each runs on Claude Code (your subscription) with the model it names.
+# Agents may also set `allowed_commands = [...]`: the only commands they may
+# run (matched by prefix). Only code and knowledge_update may edit files.
+# `effort` (low, medium, high, xhigh, max) sets how hard the agent thinks,
+# for its tiers and roles too; without it Claude Code uses the model's
+# default.
+
+# Architect: the spec and the design.
+[agents.design]
+model = "claude-opus-5-5"
+effort = "xhigh"
+max_turns = 20
+
+# Architect: a bug's root cause, proven by a failing test or read-only
+# queries before the fix is planned (bugs only). It may also run every
+# service's test, lint and dev commands. List the [databases] it may query
+# in `databases = [...]` once they are configured.
+[agents.rca]
+model = "claude-opus-5-5"
+effort = "xhigh"
+max_turns = 120
+allowed_commands = ["git log", "git blame", "git show"]
+
+# Architect: the change plan, from the code.
+[agents.orientation]
+model = "claude-opus-5-5"
+effort = "xhigh"
+max_turns = 60
+
+# Developer: acceptance tests, then the code. It may also run every
+# service's test_command and lint_command from the repo map.
+[agents.code]
+model = "claude-opus-5-5"
+max_turns = 60
+# Room for its answer's 3 checks: each runs the suites (one takes ~11 min).
+timeout_minutes = 120
+# The model for each complexity the change plan rates (low, medium, high);
+# a rating not listed runs on `model`. A low rating on more than 3 files or
+# more than one service counts as medium. A rerun after review or tests sent
+# the ticket back always runs on `model`.
+tiers = { low = "claude-sonnet-5-5", medium = "claude-sonnet-5-5" }
+
+# Developer: once Code's checks pass, a fresh agent removes the slop its
+# diff added (Step 14); a cleanup that breaks a check is undone.
+[agents.simplify]
+model = "claude-opus-5-5"
+effort = "xhigh"
+max_turns = 30
+
+# Reviewer: the ticket's diff, by a panel (src/findings.py): reviewers for
+# CLAUDE.md compliance (two), bugs in the diff, the introduced code,
+# performance and tests, and the spec, then one check per finding they
+# report. `roles` gives the convention reviewers and their checks their own
+# model; every other agent runs on `model`.
+[agents.review]
+model = "claude-opus-5-5"
+effort = "xhigh"
+max_turns = 60
+roles = { conventions = "claude-sonnet-5-5" }
+
+# Architect: the knowledge base, from the reviewed diff.
+[agents.knowledge_update]
+model = "claude-sonnet-5-5"
+max_turns = 30
+
+# Reviewer: the senior gate on the design, the change plan and the
+# knowledge update. It reads the code for the last two.
+[agents.senior_agent]
+model = "claude-opus-5-5"
+effort = "xhigh"
+max_turns = 60
+
+# Reviewer: pull requests in github_org whose review is requested from the
+# maintainer's GitHub account (the gh login), answered with a comment-only
+# review. Remove this block to turn it off. A triage agent first skips
+# automated and obviously correct pull requests; the rest get the Review
+# stage's panel, without the spec reviewer.
+[agents.pr_review]
+model = "claude-opus-5-5"
+effort = "xhigh"
+max_turns = 60
+roles = { conventions = "claude-sonnet-5-5", triage = "claude-haiku-5-5" }
+
+# Code search: before planning and coding, the pipeline finds the code most
+# like the ticket in each service the design names (any language) and adds
+# it to the agent's prompt. enabled = false turns it off.
+[retrieval]
+enabled = true
+top_k = 8
+
+# Databases the RCA agent may query, read-only, dev only (Step 11). Each
+# names the .env variable holding its URL (a read-only role, with
+# `ALTER ROLE ... SET default_transaction_read_only = on`); the URL never
+# appears in config, prompts or logs. An agent lists the ones it may use in
+# its own `databases = [...]`. Uncomment once the variable is set:
+# [databases.gold_dev]
+# env = "RCA_GOLD_DEV_DB_URL"
+# description = "dev gold layer (ps_gold_candidate)"

@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Root cause analysis",
+  "description": "rca.json: a bug's cause, proven by evidence before anyone plans the fix.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "symptom",
+    "reproduced",
+    "reproduction",
+    "root_cause",
+    "evidence",
+    "introduced_by",
+    "blast_radius",
+    "fix_type",
+    "fix_direction",
+    "services",
+    "confidence",
+    "reproduction_command"
+  ],
+  "properties": {
+    "symptom": {
+      "description": "What goes wrong, as observed.",
+      "type": "string",
+      "minLength": 1
+    },
+    "reproduced": {
+      "description": "A test written in this stage fails because of the bug.",
+      "type": "boolean"
+    },
+    "reproduction": {
+      "description": "The test and how it fails, or why the bug cannot be reproduced in a test.",
+      "type": "string",
+      "minLength": 1
+    },
+    "root_cause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["service", "file", "symbols", "explanation"],
+      "properties": {
+        "service": {"type": "string", "minLength": 1},
+        "file": {
+          "description": "Path relative to the service's repo root.",
+          "type": "string",
+          "minLength": 1
+        },
+        "symbols": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "explanation": {"type": "string", "minLength": 1}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "detail"],
+        "properties": {
+          "kind": {"enum": ["test", "query", "trace", "code", "commit"]},
+          "detail": {
+            "description": "What was run or read, and what it showed.",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "introduced_by": {
+      "description": "The commit that introduced the bug, if found.",
+      "type": ["string", "null"]
+    },
+    "blast_radius": {
+      "description": "Other callers or data the cause affects.",
+      "type": "string",
+      "minLength": 1
+    },
+    "fix_type": {
+      "description": "code: a change to the services fixes it; data_or_ops: no code change does (e.g. a stalled job or bad data).",
+      "enum": ["code", "data_or_ops"]
+    },
+    "fix_direction": {
+      "description": "What the fix must do, not how to code it.",
+      "type": "string",
+      "minLength": 1
+    },
+    "services": {
+      "description": "The services the fix changes.",
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "reproduction_command": {
+      "description": "The exact command that runs the reproduction test: one of the service's listed commands, with arguments; the pipeline runs it, so it must fail now and pass once fixed. null when not reproduced.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["service", "command"],
+      "properties": {
+        "service": {"type": "string", "minLength": 1},
+        "command": {"type": "string", "minLength": 1}
+      }
+    },
+    "confidence": {
+      "description": "verified: the evidence proves the cause; plausible: it points to it without proof.",
+      "enum": ["verified", "plausible"]
+    }
+  }
+}

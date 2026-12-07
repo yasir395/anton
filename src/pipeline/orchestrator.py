@@ -152,10 +152,23 @@ class Orchestrator:
         return ctx
 
     def _implement(self, ticket: schema.Ticket) -> None:
+        if ticket.stage and not (self.scratch_root / ticket.id).is_dir():
+            self.halt(
+                ticket,
+                f"no scratch folder on this machine, so {ticket.stage} cannot"
+                f" resume: copy {self.scratch_root / ticket.id} from the"
+                " machine that ran it, or move the ticket to Todo to start"
+                " over; then take it off hold",
+            )
+            return
         ctx = self._context(ticket)
         if not self._branch(ctx):
             self.halt(ticket, "Linear gave the ticket no branch name")
             return
+        self._run_stages(ctx)
+
+    def _run_stages(self, ctx: base_stage.TicketContext) -> None:
+        ticket = ctx.ticket
         loop_backs = 0
         stage = self._first_stage(ctx)
         while stage is not None:

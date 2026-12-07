@@ -119,6 +119,8 @@ def run(ticket, stages, tmp_path, gates=None, comments=()):
     client = make_client()
     client.get_comments.return_value = list(comments)
     client.get_ticket_by_id.return_value = ticket
+    if ticket.stage:
+        (tmp_path / ticket.id).mkdir(exist_ok=True)
     orchestrator.Orchestrator(client, stages, gates, tmp_path).implement(ticket)
     return client
 
@@ -394,6 +396,21 @@ def test_resumed_ticket_reruns_its_stage_and_skips_earlier_ones(tmp_path):
     assert stages[Stage.MERGE].runs == 1
     assert stages[Stage.CODE].runs == 0
     assert ticket.state == Status.IN_TESTING
+
+
+def test_resumed_ticket_without_its_scratch_folder_halts(tmp_path):
+    ticket = make_ticket()
+    ticket.state = Status.IN_REVIEW
+    ticket.stage = Stage.MERGE
+    stages = make_stages()
+    client = make_client()
+
+    orchestrator.Orchestrator(client, stages, None, tmp_path).implement(ticket)
+
+    assert stages[Stage.MERGE].runs == 0
+    client.put_on_hold.assert_called_once_with("issue-1")
+    assert "no scratch folder" in client.comment_on_ticket.call_args.args[1]
+    assert not (tmp_path / "issue-1").exists()
 
 
 def test_ticket_a_tester_moves_back_to_in_progress_reruns_code(tmp_path):

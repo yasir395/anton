@@ -143,6 +143,7 @@ class BaseStage:
 - Otherwise it takes the top Todo ticket, clears any stale stage label from an earlier run (e.g. a reopened ticket), and moves it to In Progress.
 - `implement_ticket` starts at `ticket.stage` (or the first stage) and reruns it, so stages must be idempotent (re-running spec shouldn't duplicate work).
 - A human releasing a halted ticket (removing `on-hold`) resumes it the same way.
+- Resuming needs the ticket's scratch folder on this machine: a ticket with a stage but no folder (cloned elsewhere, or `.sdlc` deleted) halts before anything runs or is written. A person copies the folder over, or moves the ticket to Todo to start over.
 - A ticket awaiting a reply (3b) is skipped until its newest comment is not the pipeline's; then `clear_awaiting_reply` and resume. Waiting tickets don't block lower-priority work.
 - Limits: the loop-back count restarts at 0 on resume.
 

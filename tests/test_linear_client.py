@@ -556,3 +556,14 @@ def test_issue_without_parent_or_project_has_only_its_documents():
     )
 
     assert client.get_background("PUR-1") == []
+
+
+def test_a_comment_already_marked_as_the_pipelines_is_marked_once():
+    client, execute = make_client(
+        {"commentCreate": {"success": True, "comment": {"id": "c1"}}}
+    )
+
+    client.comment_on_ticket("issue-1", "Anton: Thanks, approval noted.")
+
+    body = execute.call_args.kwargs["variable_values"]["input"]["body"]
+    assert body == "Anton: Thanks, approval noted."

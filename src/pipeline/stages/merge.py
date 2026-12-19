@@ -236,7 +236,9 @@ class MergeStage(base_stage.BaseStage):
             reply = replies.get(str(review.id))
             if reply:
                 github.comment(
-                    self.clones.path(service), number, f"Anton: {reply}"
+                    self.clones.path(service),
+                    number,
+                    "Anton: " + reply.removeprefix("Anton: "),
                 )
 
     def _reviews(self, ctx: base_stage.TicketContext) -> dict:

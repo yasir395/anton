@@ -245,7 +245,14 @@ class LinearAPIClient(base_client.IssueTrackerClient):
         """
         data = self._execute(
             query,
-            {"input": {"issueId": issue_id, "body": PIPELINE_PREFIX + body}},
+            {
+                "input": {
+                    "issueId": issue_id,
+                    # An agent's text may already open with the prefix.
+                    "body": PIPELINE_PREFIX
+                    + body.removeprefix(PIPELINE_PREFIX),
+                }
+            },
         )
         return self._mutation_payload(data, "commentCreate", "comment")
 

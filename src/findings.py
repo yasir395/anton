@@ -28,13 +28,15 @@ BLOCKING = ("Critical", "High")
 
 @dataclasses.dataclass(frozen=True)
 class Reviewer:
-    """One reviewer's focus, and the config role whose model runs it."""
+    """One reviewer: its log name, focus, and the role whose model runs it."""
 
+    name: str
     focus: str
     role: str = ""
 
 
 CONVENTIONS = Reviewer(
+    "conventions",
     """\
 CLAUDE.md and AGENTS.md compliance. Read each doc listed under "CLAUDE.md
 and AGENTS.md files" that applies to a changed file: one in the file's
@@ -44,14 +46,16 @@ naming the doc.""",
     "conventions",
 )
 DIFF_BUGS = Reviewer(
+    "diff-bugs",
     """\
 Obvious bugs, from the diff alone. Scan the diff for significant bugs
 without reading code outside it: code that will not compile, parse or
 import (syntax or type errors, missing imports, unresolved names) and logic
 that gives wrong results whatever the input. Leave out anything you could
-only confirm by reading code outside the diff."""
+only confirm by reading code outside the diff.""",
 )
 INTRODUCED = Reviewer(
+    "introduced",
     """\
 Problems in the introduced code. Read the surrounding code as you need,
 but report only problems in the lines the change adds or alters: security
@@ -59,16 +63,17 @@ but report only problems in the lines the change adds or alters: security
 secrets in code or logs, sensitive data or PII logged, returned or sent
 where it should not be), incorrect logic, callers broken by a function,
 type, query, schema or config the change alters, and a guard, check or
-error path the change removes without keeping it elsewhere."""
+error path the change removes without keeping it elsewhere.""",
 )
 PERFORMANCE_AND_TESTS = Reviewer(
+    "performance-and-tests",
     """\
 Performance and tests. Performance: queries or remote calls inside loops
 (N+1), unbounded reads or result sets, blocking calls on a request path,
 and memory that grows with the input; only what the change adds or makes
 worse, naming the input size at which it hurts. Tests: a new branch or
 error path no test would catch breaking, and a test the change weakened,
-deleted or made pass trivially."""
+deleted or made pass trivially.""",
 )
 # One convention reviewer can miss a rule, so two look independently.
 REVIEWERS = (
@@ -165,6 +170,29 @@ _VERDICT = {
     },
     "required": ["valid", "reason"],
 }
+_SAME = """\
+Several reviewers looked at one change independently and reported the
+numbered findings below. Group the findings that describe the same
+problem: the same cause, so that one fix settles them all, even when they
+name different lines or files. A finding unlike the others is a group of
+its own; every number goes in exactly one group. Judge from the findings
+alone: do not read or edit anything.
+
+{findings}"""
+_GROUPS = {
+    "type": "object",
+    "properties": {
+        "groups": {
+            "type": "array",
+            "items": {
+                "type": "array",
+                "items": {"type": "integer"},
+                "minItems": 1,
+            },
+        }
+    },
+    "required": ["groups"],
+}
 
 
 def render(review: dict) -> str:
@@ -247,30 +275,34 @@ class Panel:
             cwd,
         )
         found = [
-            (reviewer.role, finding)
+            (reviewer, finding)
             for reviewer, answer in zip(reviewers, answers, strict=True)
             for finding in self._findings(total, answer)
         ]
         if total.error:
             return total
-        found = self._unique(found)
+        found = self._merged(total, self._unique(found), cwd)
+        if total.error:
+            return total
         verdicts = self._parallel(
             [
                 (
-                    role,
+                    reviewer.role,
                     _CHECK.format(
                         finding=json.dumps(finding, indent=2), context=context
                     ),
                     _VERDICT,
                 )
-                for role, finding in found
+                for reviewer, finding in found
             ],
             cwd,
         )
         kept = [
             {**finding, "verified": True}
-            for (_, finding), verdict in zip(found, verdicts, strict=True)
-            if self._confirmed(total, finding, verdict)
+            for (reviewer, finding), verdict in zip(
+                found, verdicts, strict=True
+            )
+            if self._confirmed(total, reviewer, finding, verdict)
         ]
         if total.error:
             return total
@@ -351,22 +383,63 @@ class Panel:
             return []
         return output["findings"]
 
-    def _unique(self, found: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
+    def _unique(
+        self, found: list[tuple[Reviewer, dict]]
+    ) -> list[tuple[Reviewer, dict]]:
         """Keeps one finding per file and line, the most severe."""
         # shortcut: two different problems on one line keep only the more
         # severe; key on the problem too if that starts hiding real ones.
-        best: dict[tuple[str, int], tuple[str, dict]] = {}
-        for role, finding in found:
+        best: dict[tuple[str, int], tuple[Reviewer, dict]] = {}
+        for reviewer, finding in found:
             key = (finding["file"], finding["line"])
             if key not in best or SEVERITIES.index(
                 finding["severity"]
             ) < SEVERITIES.index(best[key][1]["severity"]):
-                best[key] = (role, finding)
+                best[key] = (reviewer, finding)
         return list(best.values())
+
+    def _merged(
+        self,
+        total: base_runner.AgentResult,
+        found: list[tuple[Reviewer, dict]],
+        cwd: pathlib.Path,
+    ) -> list[tuple[Reviewer, dict]]:
+        """Keeps the most severe finding of each group naming one problem."""
+        if len(found) <= 1:
+            return found
+        numbered = "\n\n".join(
+            f"{number}. {json.dumps(finding, indent=2)}"
+            for number, (_, finding) in enumerate(found)
+        )
+        answer = self.roles.get("dedupe", self.runner).run(
+            _SAME.format(findings=numbered), cwd, _GROUPS
+        )
+        output = self._spend(total, answer)
+        if output is None:
+            return []
+        groups = output["groups"]
+        numbers = sorted(number for group in groups for number in group)
+        if numbers != list(range(len(found))):
+            total.error = total.error or (
+                f"duplicate groups do not hold each finding once: {groups}"
+            )
+            return []
+        logger.info(
+            "review_findings_merged",
+            extra={"found": len(found), "kept": len(groups)},
+        )
+        return [
+            min(
+                (found[number] for number in group),
+                key=lambda item: SEVERITIES.index(item[1]["severity"]),
+            )
+            for group in groups
+        ]
 
     def _confirmed(
         self,
         total: base_runner.AgentResult,
+        reviewer: Reviewer,
         finding: dict,
         verdict: base_runner.AgentResult,
     ) -> bool:
@@ -376,6 +449,7 @@ class Panel:
         logger.info(
             "review_finding_checked",
             extra={
+                "reviewer": reviewer.name,
                 "title": finding["title"],
                 "severity": finding["severity"],
                 "valid": output["valid"],

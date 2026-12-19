@@ -112,3 +112,47 @@ def test_retro_leaves_out_pull_request_reviews_and_other_tickets(tmp_path):
 
     assert [t.title for t in retro.retros(path, START)] == ["Export"]
     assert retro.retros(path, START, "other") == []
+
+
+def review_events(tmp_path):
+    pr = {"ticket_id": "https://github.com/org/a/pull/1"}
+    other = {"ticket_id": "https://github.com/org/b/pull/2"}
+    return log(
+        tmp_path,
+        ("pr_review_posted", pr | {"pr": "a1", "cost_usd": 4.0}),
+        ("pr_review_posted", other | {"pr": "b2", "cost_usd": 3.0}),
+        ("pr_review_posted", pr | {"pr": "a1", "cost_usd": 6.0}),
+        ("review_findings_merged", pr | {"found": 3, "kept": 2}),
+        (
+            "review_finding_checked",
+            pr | {"reviewer": "introduced", "valid": True},
+        ),
+        (
+            "review_finding_checked",
+            pr | {"reviewer": "introduced", "valid": False},
+        ),
+        ("pr_review_failed", pr | {"error": "success: You've hit your limit"}),
+        ("pr_review_poll_failed", {"ticket_id": None, "exc": "Trace\nboom"}),
+        ("stage_finished", {"stage": "code", "success": True}),
+    )
+
+
+def test_reviews_sum_up_reviews_findings_duplicates_and_failures(tmp_path):
+    text = retro.reviews(review_events(tmp_path), START).render()
+
+    assert (
+        "3 reviews on 2 pull requests, $13: 2 first reviews $7, 1 re-reviews $6"
+    ) in text
+    assert (
+        "confirmed of checked: 1 of 2; duplicates merged before the check: 1"
+        in text
+    )
+    assert "- introduced: 1 of 2" in text
+    assert "- 1 x success: You've hit your limit" in text
+    assert "- 1 x boom" in text
+
+
+def test_reviews_leave_out_ticket_events(tmp_path):
+    found = retro.reviews(review_events(tmp_path), START)
+
+    assert "stage_finished" not in {event["event"] for event in found.events}

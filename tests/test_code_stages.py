@@ -785,6 +785,9 @@ class PanelRunner(base_runner.AgentRunner):
 
     def run(self, prompt, cwd, schema=None, edit=False):
         self.calls.append({"prompt": prompt, "cwd": cwd, "edit": edit})
+        if "groups" in schema["properties"]:
+            groups = [[number] for number in range(len(self.found))]
+            return base_runner.AgentResult({"groups": groups})
         if "valid" in schema["properties"]:
             valid = any(title in prompt for title in self.valid)
             return base_runner.AgentResult({"valid": valid, "reason": "r"})

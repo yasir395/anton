@@ -76,14 +76,15 @@ max_turns = 30
 
 # Reviewer: the ticket's diff, by a panel (src/findings.py): reviewers for
 # CLAUDE.md compliance (two), bugs in the diff, the introduced code,
-# performance and tests, and the spec, then one check per finding they
-# report. `roles` gives the convention reviewers and their checks their own
-# model; every other agent runs on `model`.
+# performance and tests, and the spec, then one agent groups findings that
+# name the same problem and one check runs per group. `roles` gives the
+# convention reviewers and their checks, and the grouping, their own model;
+# every other agent runs on `model`.
 [agents.review]
 model = "claude-opus-5-5"
 effort = "xhigh"
 max_turns = 60
-roles = { conventions = "claude-sonnet-5-5" }
+roles = { conventions = "claude-sonnet-5-5", dedupe = "claude-haiku-5-5" }
 
 # Architect: the knowledge base, from the reviewed diff.
 [agents.knowledge_update]
@@ -106,7 +107,7 @@ max_turns = 60
 model = "claude-opus-5-5"
 effort = "xhigh"
 max_turns = 60
-roles = { conventions = "claude-sonnet-5-5", triage = "claude-haiku-5-5" }
+roles = { conventions = "claude-sonnet-5-5", triage = "claude-haiku-5-5", dedupe = "claude-haiku-5-5" }
 
 # Code search: before planning and coding, the pipeline finds the code most
 # like the ticket in each service the design names (any language) and adds

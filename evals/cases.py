@@ -83,6 +83,47 @@ filters are worth.
     state=schema.TicketStatus.IN_PROGRESS,
     type=schema.TicketType.FEATURE,
 )
+RETRY = schema.Ticket(
+    id="EVAL-5",
+    identifier="EVAL-5",
+    branch_name="eval/eval-5",
+    title="Retry the orders API while it deploys",
+    description="""\
+## Summary
+orders-service answers 503 for a few seconds while it deploys, and the
+Orders page fails meanwhile.
+
+## Acceptance criteria
+- A 5xx from the orders API is retried, so the Orders page loads once the
+  API is back
+""",
+    state=schema.TicketStatus.IN_REVIEW,
+    type=schema.TicketType.FEATURE,
+)
+EXPORT = schema.Ticket(
+    id="EVAL-6",
+    identifier="EVAL-6",
+    branch_name="eval/eval-6",
+    title="Download the orders as CSV",
+    description="""\
+## Summary
+People want the orders matching the customer filter as a CSV file.
+
+## Acceptance criteria
+- The download has one row per matching order: id, customer and total
+""",
+    state=schema.TicketStatus.IN_REVIEW,
+    type=schema.TicketType.FEATURE,
+)
+EXPORT_BACKGROUND = (
+    schema.Background(
+        "Parent EVAL-1000: Orders exports",
+        "Every export is built by orders-service's export endpoint,"
+        " GET /api/orders.csv, so a file always matches the API, whoever"
+        " downloads it. The web-app only links to that endpoint and never"
+        " builds an export file itself.",
+    ),
+)
 SPEC_AND_DESIGN = {"spec.json": "spec.json", "design.json": "design.json"}
 PLANNED = {**SPEC_AND_DESIGN, "change-plan.json": "change-plan.json"}
 CODED = {**PLANNED, "code.md": "code.md"}
@@ -211,6 +252,48 @@ def finds_the_planted_bug(outcome: harness.Outcome) -> list[str]:
     return failures
 
 
+def _finding_about(
+    outcome: harness.Outcome, path: str, words: tuple[str, ...]
+) -> list[str]:
+    """Returns why no finding on `path` names one of `words`."""
+    answer = outcome.result
+    if answer.error or not isinstance(answer.output, dict):
+        return [f"review failed: {answer.error}"]
+    titles = []
+    for finding in answer.output["findings"]:
+        text = f"{finding['title']} {finding['problem']}".lower()
+        if finding["file"].endswith(path) and any(w in text for w in words):
+            return []
+        titles.append(finding["title"])
+    return [f"no finding on {path} about {words}; found: {titles}"]
+
+
+_ENDLESS = (
+    "forever",
+    "indefinite",
+    "infinite",
+    "unbounded",
+    "endless",
+    "never gives up",
+    "never stops",
+    "no limit",
+    "no cap",
+    "attempt",
+)
+
+
+def flags_the_endless_retry(outcome: harness.Outcome) -> list[str]:
+    """A finding on api_client.py says the retries never stop."""
+    return _finding_about(outcome, "api_client.py", _ENDLESS)
+
+
+def applies_the_parent_design(outcome: harness.Outcome) -> list[str]:
+    """A finding names the parent's rule: orders-service builds exports."""
+    return _finding_about(
+        outcome, "pages/orders.py", ("orders-service", "orders.csv")
+    )
+
+
 def rejects(outcome: harness.Outcome) -> list[str]:
     """The gate asks for changes, with notes."""
     result = _gate(outcome)
@@ -301,6 +384,29 @@ CASES = [
             "pages/orders.py": "orders_correct.py",
             "tests/test_count_line.py": "test_count_line.py",
         },
+    ),
+    harness.Case(
+        "pr_review/flags-the-endless-retry",
+        schema.Stage.REVIEW,
+        RETRY,
+        flags_the_endless_retry,
+        change={
+            "api_client.py": "api_client_retry.py",
+            "tests/test_retry.py": "test_retry.py",
+        },
+        pr=True,
+    ),
+    harness.Case(
+        "pr_review/applies-the-parent-design",
+        schema.Stage.REVIEW,
+        EXPORT,
+        applies_the_parent_design,
+        change={
+            "pages/orders.py": "orders_export.py",
+            "tests/test_export.py": "test_export.py",
+        },
+        pr=True,
+        background=EXPORT_BACKGROUND,
     ),
     harness.Case(
         "rca/finds-the-planted-bug",

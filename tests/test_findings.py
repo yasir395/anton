@@ -18,16 +18,21 @@ CANDIDATE = {
 class PanelRunner(base_runner.AgentRunner):
     """Every reviewer reports `found`; a check confirms what `valid` names."""
 
-    def __init__(self, found=(), valid=("Count ignores paging",), error=None):
+    def __init__(
+        self, found=(), valid=("Count ignores paging",), error=None, groups=None
+    ):
         self.found = list(found)
         self.valid = valid
         self.error = error
+        self.groups = groups
         self.calls = []
         self.lock = threading.Lock()
 
     def run(self, prompt, cwd, schema=None, edit=False):
         with self.lock:
             self.calls.append({"prompt": prompt, "schema": schema})
+        if "groups" in schema["properties"]:
+            return base_runner.AgentResult({"groups": self.groups}, tokens_in=1)
         if "valid" in schema["properties"]:
             valid = any(title in prompt for title in self.valid)
             return base_runner.AgentResult(
@@ -170,3 +175,76 @@ def test_agents_log_with_the_bound_ticket(tmp_path, caplog):
 
     [record] = [r for r in caplog.records if r.name == "agent"]
     assert record.ticket_id == "PUR-1"
+
+
+def test_each_checked_finding_logs_the_reviewer_who_found_it(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+
+    review(PanelRunner([CANDIDATE]), tmp_path, reviewers=(findings.INTRODUCED,))
+
+    [record] = [
+        r for r in caplog.records if r.message == "review_finding_checked"
+    ]
+    assert record.reviewer == "introduced"
+
+
+SAME_ELSEWHERE = {
+    **CANDIDATE,
+    "title": "Count is the page's length",
+    "severity": "Medium",
+    "line": 40,
+}
+OTHER = {**CANDIDATE, "title": "No test for zero orders", "line": 50}
+
+
+def test_one_problem_named_on_two_lines_is_checked_once_as_the_most_severe(
+    tmp_path,
+):
+    runner = PanelRunner(
+        [SAME_ELSEWHERE, CANDIDATE],
+        valid=("Count ignores paging", "Count is the page's length"),
+        groups=[[0, 1]],
+    )
+
+    result = review(runner, tmp_path, reviewers=(findings.DIFF_BUGS,))
+
+    assert len(runner.checks()) == 1
+    assert [f["title"] for f in result.output["findings"]] == [
+        "Count ignores paging"
+    ]
+
+
+def test_different_problems_are_each_checked(tmp_path):
+    runner = PanelRunner(
+        [CANDIDATE, OTHER],
+        valid=("Count ignores paging", "No test for zero orders"),
+        groups=[[0], [1]],
+    )
+
+    result = review(runner, tmp_path, reviewers=(findings.DIFF_BUGS,))
+
+    assert len(result.output["findings"]) == 2  # noqa: PLR2004
+
+
+def test_groups_that_leave_out_a_finding_fail_the_review(tmp_path):
+    runner = PanelRunner([CANDIDATE, OTHER], groups=[[0]])
+
+    result = review(runner, tmp_path, reviewers=(findings.DIFF_BUGS,))
+
+    assert "do not hold each finding once" in result.error
+    assert runner.checks() == []
+
+
+def test_duplicates_are_grouped_on_their_own_role(tmp_path):
+    main = PanelRunner([CANDIDATE, OTHER])
+    dedupe = PanelRunner(groups=[[0], [1]])
+
+    review(
+        main,
+        tmp_path,
+        roles={"dedupe": dedupe},
+        reviewers=(findings.DIFF_BUGS,),
+    )
+
+    assert len(dedupe.calls) == 1
+    assert "1. {" in dedupe.calls[0]["prompt"]

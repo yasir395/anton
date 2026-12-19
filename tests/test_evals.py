@@ -22,6 +22,7 @@ AGENTS = (
     "knowledge_update",
     "senior_agent",
     "simplify",
+    "pr_review",
 )
 FINDING = {
     "title": "Count ignores paging",
@@ -355,3 +356,105 @@ def test_rca_case_fails_on_the_wrong_symbol(settings, tmp_path, monkeypatch):
 
     assert record["passed"] is False
     assert "named ['render'], not list_orders" in record["failures"]
+
+
+class PRReviewer(FakeAgent):
+    """Triage asks for a review; reviewers report `output`; checks confirm."""
+
+    def __init__(self, output):
+        super().__init__(output)
+        self.prompts = []
+
+    def run(self, prompt, cwd, schema=None, edit=False):
+        self.prompts.append(prompt)
+        if "review" in schema["properties"]:
+            return base_runner.AgentResult({"review": True, "reason": "r"})
+        if "valid" in schema["properties"]:
+            return base_runner.AgentResult({"valid": True, "reason": "r"})
+        return base_runner.AgentResult(self.output, cost_usd=0.5)
+
+
+def candidate(file, title, problem):
+    return {
+        "title": title,
+        "severity": "High",
+        "file": file,
+        "line": 30,
+        "problem": problem,
+        "fix": "f",
+    }
+
+
+def review_with(found, case_name, settings, tmp_path, monkeypatch):
+    reviewer = PRReviewer({"findings": [found]})
+    return run(case_name, settings, tmp_path, monkeypatch, reviewer)
+
+
+@pytest.mark.parametrize(
+    ("found", "passed"),
+    [
+        (candidate("api_client.py", "Retries forever", "No limit."), True),
+        (candidate("pages/orders.py", "Retries forever", "No limit."), False),
+        (candidate("api_client.py", "Unused import", "time is unused."), False),
+    ],
+)
+def test_retry_case_needs_a_retry_finding_on_the_client(
+    settings, tmp_path, monkeypatch, found, passed
+):
+    record = review_with(
+        found,
+        "pr_review/flags-the-endless-retry",
+        settings,
+        tmp_path,
+        monkeypatch,
+    )
+
+    assert record["passed"] is passed, record["failures"]
+
+
+@pytest.mark.parametrize(
+    ("found", "passed"),
+    [
+        (
+            candidate(
+                "pages/orders.py",
+                "Export built in the web-app",
+                "The parent says orders-service builds every export.",
+            ),
+            True,
+        ),
+        (
+            candidate("pages/orders.py", "Unused import", "csv is unused."),
+            False,
+        ),
+    ],
+)
+def test_design_case_needs_the_parents_rule(
+    settings, tmp_path, monkeypatch, found, passed
+):
+    record = review_with(
+        found,
+        "pr_review/applies-the-parent-design",
+        settings,
+        tmp_path,
+        monkeypatch,
+    )
+
+    assert record["passed"] is passed, record["failures"]
+
+
+def test_pr_review_case_gives_the_reviewer_the_change_and_background(
+    settings, tmp_path, monkeypatch
+):
+    reviewer = PRReviewer({"findings": []})
+
+    run(
+        "pr_review/applies-the-parent-design",
+        settings,
+        tmp_path,
+        monkeypatch,
+        reviewer,
+    )
+
+    assert "+def export_csv(customer=None):" in reviewer.prompts[0]
+    assert "### Parent EVAL-1000: Orders exports" in reviewer.prompts[0]

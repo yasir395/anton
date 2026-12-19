@@ -460,6 +460,19 @@ def test_summary_only_review_gets_one_reply_on_the_pull_request(
     assert reviews_file(ctx)["handled"] == [7]
 
 
+def test_a_reply_already_marked_as_the_pipelines_is_marked_once(
+    ctx, clones, gh
+):
+    runner = ReplyRunner(
+        {"ticket_reply": "", "pr_replies": {"7": "Anton: On merge."}}
+    )
+    waiting_on_review(ctx, clones, gh, review(body="When does it deploy?"))
+
+    stage(clones, runner).run(ctx)
+
+    assert gh.comments == [(1, "Anton: On merge.")]
+
+
 def test_linear_comment_while_in_review_gets_one_reply(ctx, clones, gh):
     runner = ReplyRunner({"ticket_reply": "Yes, v2.", "pr_replies": {}})
     waiting_on_review(ctx, clones, gh)

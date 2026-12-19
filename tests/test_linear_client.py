@@ -509,3 +509,61 @@ def test_tickets_carry_their_awaiting_reply_label():
 
     assert client.get_ticket_by_id("issue-1").awaiting_reply is True
     assert client.get_ticket_by_id("issue-1").awaiting_reply is False
+
+
+def test_background_is_the_parent_then_the_issue_and_project_documents():
+    client, execute = make_client(
+        {
+            "issue": {
+                "parent": {
+                    "identifier": "PUR-1008",
+                    "title": "Silver adapters",
+                    "description": "Keys only through the helper.",
+                },
+                "documents": {"nodes": [{"title": "Spec", "content": "S"}]},
+                "project": {
+                    "documents": {
+                        "nodes": [{"title": "Design 3", "content": None}]
+                    }
+                },
+            }
+        }
+    )
+
+    background = client.get_background("PUR-1013")
+
+    assert background == [
+        schema.Background(
+            "Parent PUR-1008: Silver adapters", "Keys only through the helper."
+        ),
+        schema.Background("Spec", "S"),
+        schema.Background("Design 3", ""),
+    ]
+    assert execute.call_args.kwargs["variable_values"] == {
+        "issueId": "PUR-1013"
+    }
+
+
+def test_issue_without_parent_or_project_has_only_its_documents():
+    client, _ = make_client(
+        {
+            "issue": {
+                "parent": None,
+                "documents": {"nodes": []},
+                "project": None,
+            }
+        }
+    )
+
+    assert client.get_background("PUR-1") == []
+
+
+def test_a_comment_already_marked_as_the_pipelines_is_marked_once():
+    client, execute = make_client(
+        {"commentCreate": {"success": True, "comment": {"id": "c1"}}}
+    )
+
+    client.comment_on_ticket("issue-1", "Anton: Thanks, approval noted.")
+
+    body = execute.call_args.kwargs["variable_values"]["input"]["body"]
+    assert body == "Anton: Thanks, approval noted."

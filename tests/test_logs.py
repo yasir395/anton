@@ -1,6 +1,7 @@
 import json
 import logging
 import sqlite3
+import sys
 
 from src import logs
 
@@ -39,6 +40,18 @@ def test_sqlite_handler_stores_each_event(tmp_path):
         [(event, ticket_id, stage, data)] = rows.fetchall()
     assert (event, ticket_id, stage) == ("agent_finished", "issue-1", "spec")
     assert json.loads(data)["tokens_in"] == 10
+
+
+def test_sqlite_handler_stores_the_traceback(tmp_path):
+    handler = logs.SqliteHandler(tmp_path / "events.db")
+    try:
+        raise RuntimeError("gh pr diff failed")
+    except RuntimeError:
+        handler.emit(record("pr_review_failed", exc_info=sys.exc_info()))
+
+    with sqlite3.connect(tmp_path / "events.db") as db:
+        [(data,)] = db.execute("SELECT data FROM events").fetchall()
+    assert "RuntimeError: gh pr diff failed" in json.loads(data)["exc"]
 
 
 def test_event_log_keeps_only_this_projects_events(tmp_path):

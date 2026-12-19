@@ -66,6 +66,14 @@ class Document:
 
 
 @dataclasses.dataclass
+class Background:
+    """A text a ticket builds on: its parent ticket or a document."""
+
+    title: str
+    content: str
+
+
+@dataclasses.dataclass
 class Comment:
     """One comment on a ticket, oldest first in a thread."""
 

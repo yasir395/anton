@@ -468,6 +468,53 @@ class LinearAPIClient(base_client.IssueTrackerClient):
             for node in sorted(nodes, key=lambda node: node["createdAt"])
         ]
 
+    def get_background(self, issue_id: str) -> list[schema.Background]:
+        """Returns the parent issue, the issue's documents and its project's."""
+        query = """
+            query IssueBackground($issueId: String!) {
+                issue(id: $issueId) {
+                    parent {
+                        identifier
+                        title
+                        description
+                    }
+                    documents {
+                        nodes {
+                            title
+                            content
+                        }
+                    }
+                    project {
+                        documents {
+                            nodes {
+                                title
+                                content
+                            }
+                        }
+                    }
+                }
+            }
+        """
+        issue = self._execute(query, {"issueId": issue_id})["issue"]
+        parent = issue["parent"]
+        found = (
+            [
+                schema.Background(
+                    f"Parent {parent['identifier']}: {parent['title']}",
+                    parent["description"] or "",
+                )
+            ]
+            if parent
+            else []
+        )
+        documents = issue["documents"]["nodes"]
+        if issue["project"]:
+            documents += issue["project"]["documents"]["nodes"]
+        return found + [
+            schema.Background(document["title"], document["content"] or "")
+            for document in documents
+        ]
+
     def ask(self, issue_id: str, body: str) -> None:
         """Posts `body` and adds the awaiting-reply label.
 

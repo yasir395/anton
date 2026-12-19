@@ -12,10 +12,13 @@ import pathlib
 import shutil
 import subprocess
 import sys
+from unittest import mock
 
 from src import config
+from src import github
 from src import repos
 from src import wiring
+from src.agents import base_runner
 from src.pipeline import base_gate
 from src.pipeline import base_stage
 from src.pipeline.gates import senior_agent
@@ -23,6 +26,7 @@ from src.pipeline.stages import checkouts
 from src.pipeline.stages import design
 from src.pipeline.stages import orientation
 from src.pipeline.stages import spec
+from src.ticket_tracking import base_client
 from src.ticket_tracking import schema
 
 TOY = pathlib.Path(__file__).parent / "toy"
@@ -52,7 +56,9 @@ _RENDERED = {
 class Outcome:
     """What a case's check grades."""
 
-    result: base_stage.StageResult | base_gate.GateResult
+    result: (
+        base_stage.StageResult | base_gate.GateResult | base_runner.AgentResult
+    )
     ctx: base_stage.TicketContext
     clones: repos.Repos
 
@@ -72,6 +78,9 @@ class Case:
             the bug a ticket reports).
         service: The toy service `change` applies to.
         gate: Runs the senior-agent gate on the stage's artifacts instead.
+        pr: Runs the PR reviewer on `change` instead, as a pull request
+            for `ticket`.
+        background: The ticket's parent and documents, for the PR reviewer.
         check: Returns why the case failed; empty when it passed.
     """
 
@@ -83,6 +92,8 @@ class Case:
     change: dict[str, str] = dataclasses.field(default_factory=dict)
     service: str = "web-app"
     gate: bool = False
+    pr: bool = False
+    background: tuple[schema.Background, ...] = ()
 
 
 def _git(cwd: pathlib.Path, *args: str) -> None:
@@ -123,6 +134,64 @@ def _seed(scratch: pathlib.Path, files: dict[str, str]) -> None:
             )
 
 
+class _Tracker(base_client.IssueTrackerClient):
+    """Gives the PR reviewer the case's ticket and its background."""
+
+    def __init__(self, case: Case) -> None:
+        self.case = case
+
+    def get_ticket_by_id(self, issue_id: str) -> schema.Ticket | None:
+        return self.case.ticket
+
+    def get_background(self, issue_id: str) -> list[schema.Background]:
+        return list(self.case.background)
+
+
+def _review_pull_request(
+    case: Case, settings: config.Settings, root: pathlib.Path
+) -> base_runner.AgentResult:
+    """Runs the PR reviewer on `case.change`, opened as a pull request."""
+    clone = root / "pull-request"
+    shutil.copytree(TOY / case.service, clone)
+    _git(clone, "init", "--initial-branch", "main")
+    _git(clone, "add", "--all")
+    _git(clone, "commit", "--message", "Initial")
+    for path, fixture in case.change.items():
+        shutil.copy(FIXTURES / fixture, clone / path)
+    _git(clone, "add", "--all")
+    _git(clone, "commit", "--message", "The ticket's change")
+    diff = subprocess.run(
+        ["git", "diff", "HEAD~1"],
+        cwd=clone,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    identifier = case.ticket.identifier
+    pr = github.PullRequest(
+        repo=f"eval/{case.service}",
+        number=1,
+        title=f"{identifier}: {case.ticket.title}",
+        url=f"https://github.com/eval/{case.service}/pull/1",
+        body=f"Implements {identifier}.",
+        branch=case.ticket.branch_name,
+        head="eval",
+    )
+    reviewer = wiring.make_reviewer(settings, _Tracker(case))
+    if reviewer is None:
+        raise ValueError("config.toml has no [agents.pr_review]")
+    with (
+        mock.patch.object(github, "checkout", return_value=clone),
+        mock.patch.object(github, "diff", return_value=diff),
+        mock.patch.object(github, "conversation", return_value=""),
+        mock.patch.object(github, "post_review"),
+    ):
+        answer = reviewer.review(pr)
+    return answer or base_runner.AgentResult(
+        output=None, error="triage found no review needed"
+    )
+
+
 def held_out(
     outcome: Outcome,
     service: str = "web-app",
@@ -161,7 +230,7 @@ def run_case(case: Case, settings: config.Settings, root: pathlib.Path) -> dict:
         _seed(ctx.scratch_dir, case.scratch)
         clones = repos.Repos(settings.repos_dir, settings.repo_map)
         stages = wiring.make_stages(settings)
-        if case.change:
+        if case.change and not case.pr:
             stage = stages[case.stage]
             if not isinstance(stage, checkouts.CheckoutStage):
                 raise ValueError(f"{case.name}: a change needs a checkout")
@@ -171,7 +240,9 @@ def run_case(case: Case, settings: config.Settings, root: pathlib.Path) -> dict:
                     FIXTURES / fixture, clones.path(case.service) / path
                 )
             clones.commit(case.service, "The ticket's change")
-        if case.gate:
+        if case.pr:
+            result = _review_pull_request(case, settings, root)
+        elif case.gate:
             gate = senior_agent.SeniorAgentGate(
                 wiring.make_runner(settings.agents["senior_agent"]),
                 settings.repos_dir,

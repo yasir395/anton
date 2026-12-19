@@ -9,12 +9,13 @@ from src.pipeline.stages import drafting
 from src.ticket_tracking import schema
 
 SPEC = findings.Reviewer(
+    "spec",
     """\
 The spec, design and change plan. Each acceptance criterion is
 implemented and has a test; nothing outside the spec's scope is added; and
 each file in "Files outside the plan" is one the change needs (tests
 outside the plan are expected). A gap the spec or design defers or leaves
-for someone else to decide is still a finding, rated by its impact."""
+for someone else to decide is still a finding, rated by its impact.""",
 )
 
 

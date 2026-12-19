@@ -80,13 +80,24 @@ class PRReviewer:
         ticket = self.tracker.get_ticket_by_id(identifier)
         if ticket is None:
             return ""
+        background = "".join(
+            f"### {item.title}\n{item.content}\n\n"
+            for item in self.tracker.get_background(identifier)
+        )
         return (
             f"## Ticket {identifier}: {ticket.title}\n"
             f"{ticket.description or '(no description)'}\n\n"
+        ) + (
+            f"## The ticket's parent and documents\n{background}"
+            if background
+            else ""
         )
 
-    def review(self, pr: github.PullRequest) -> None:
+    def review(self, pr: github.PullRequest) -> base_runner.AgentResult | None:
         """Reviews `pr` and posts the review, unless the agent fails.
+
+        Returns:
+            The panel's answer; None when triage skipped or failed.
 
         Raises:
             RuntimeError: gh or the tracker failed; the next poll retries.
@@ -103,14 +114,14 @@ class PRReviewer:
         )
         if not self._needs_review(pr, context, path):
             self.skipped.add((pr.url, pr.head))
-            return
+            return None
         answer = self.panel.review(
             f"{_RULES}\n{context}", _CHANGED.findall(diff), path
         )
         output = answer.output
         if answer.error or not isinstance(output, dict):
             self._failed(pr, answer.error)
-            return
+            return answer
         github.post_review(pr, MARK + findings.render(output))
         logger.info(
             "pr_review_posted",
@@ -123,6 +134,7 @@ class PRReviewer:
                 "cost_usd": answer.cost_usd,
             },
         )
+        return answer
 
     def _needs_review(
         self, pr: github.PullRequest, context: str, path: pathlib.Path

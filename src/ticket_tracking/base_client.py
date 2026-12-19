@@ -74,6 +74,10 @@ class IssueTrackerClient:
         """Returns the ticket's comments, oldest first."""
         raise NotImplementedError
 
+    def get_background(self, issue_id: str) -> list[schema.Background]:
+        """Returns the ticket's parent, its documents and its project's."""
+        raise NotImplementedError
+
     def ask(self, issue_id: str, body: str) -> None:
         """Posts questions on the ticket and marks it as awaiting a reply."""
         raise NotImplementedError

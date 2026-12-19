@@ -92,6 +92,7 @@ def gh(monkeypatch, tmp_path):
 def make_reviewer(tmp_path, runner=None, ticket=None, roles=None):
     tracker = mock.Mock()
     tracker.get_ticket_by_id.return_value = ticket
+    tracker.get_background.return_value = []
     runner = runner or FakeRunner()
     return (
         pr_review.PRReviewer(runner, tracker, tmp_path, "org", roles),
@@ -219,6 +220,26 @@ def test_prompt_carries_the_linked_ticket(gh, tmp_path):
 
     tracker.get_ticket_by_id.assert_called_once_with("PUR-720")
     assert "## Ticket PUR-720: Order count\nShow N orders" in runner.prompts[0]
+
+
+def test_prompt_carries_the_tickets_parent_and_documents(gh, tmp_path):
+    ticket = schema.Ticket(
+        "id-1", "Order count", "Show N orders", schema.TicketStatus.IN_REVIEW
+    )
+    reviewer, runner, tracker = make_reviewer(tmp_path, ticket=ticket)
+    tracker.get_background.return_value = [
+        schema.Background("Parent PUR-700: Orders page", "Pages of 50."),
+        schema.Background("Design", "Counts come from the API."),
+    ]
+
+    reviewer.review_requested()
+
+    tracker.get_background.assert_called_once_with("PUR-720")
+    assert (
+        "## The ticket's parent and documents\n"
+        "### Parent PUR-700: Orders page\nPages of 50.\n\n"
+        "### Design\nCounts come from the API.\n\n"
+    ) in runner.prompts[0]
 
 
 def test_triage_runs_on_its_own_model(gh, tmp_path):

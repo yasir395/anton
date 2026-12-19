@@ -170,3 +170,14 @@ def test_agents_log_with_the_bound_ticket(tmp_path, caplog):
 
     [record] = [r for r in caplog.records if r.name == "agent"]
     assert record.ticket_id == "PUR-1"
+
+
+def test_each_checked_finding_logs_the_reviewer_who_found_it(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+
+    review(PanelRunner([CANDIDATE]), tmp_path, reviewers=(findings.INTRODUCED,))
+
+    [record] = [
+        r for r in caplog.records if r.message == "review_finding_checked"
+    ]
+    assert record.reviewer == "introduced"

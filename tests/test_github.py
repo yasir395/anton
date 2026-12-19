@@ -6,6 +6,8 @@ import pytest
 
 from src import github
 
+PR = github.PullRequest("org/orders", 7, "t", "u", head="abc", base="main")
+
 
 def completed(stdout="", returncode=0, stderr=""):
     return subprocess.CompletedProcess([], returncode, stdout, stderr)
@@ -20,7 +22,12 @@ def test_review_requests_reads_each_pull_requests_head(monkeypatch):
             "repository": {"name": "orders", "nameWithOwner": "org/orders"},
         }
     ]
-    view = {"body": "Adds it", "headRefName": "pur-1-x", "headRefOid": "abc"}
+    view = {
+        "body": "Adds it",
+        "headRefName": "pur-1-x",
+        "headRefOid": "abc",
+        "baseRefName": "main",
+    }
     run = mock.Mock(
         side_effect=[completed(json.dumps(search)), completed(json.dumps(view))]
     )
@@ -36,6 +43,7 @@ def test_review_requests_reads_each_pull_requests_head(monkeypatch):
         "Adds it",
         "pur-1-x",
         "abc",
+        "main",
     )
     search_args = run.call_args_list[0].args[0]
     assert "--review-requested=@me" in search_args
@@ -43,18 +51,61 @@ def test_review_requests_reads_each_pull_requests_head(monkeypatch):
     assert "--owner=org" in search_args
 
 
-def test_post_review_sends_a_comment_only_review_on_stdin(monkeypatch):
+def test_post_review_sends_a_comment_only_review_on_the_reviewed_head(
+    monkeypatch,
+):
     run = mock.Mock(return_value=completed())
     monkeypatch.setattr(subprocess, "run", run)
-    pr = github.PullRequest("org/orders", 7, "t", "u")
 
-    github.post_review(pr, "### 1. Bug")
+    github.post_review(PR, "### 1. Bug")
 
     args = run.call_args.args[0]
-    assert args[:3] == ["gh", "pr", "review"]
-    assert "--comment" in args
-    assert "--approve" not in args
-    assert run.call_args.kwargs["input"] == "### 1. Bug"
+    assert args[:4] == ["gh", "api", "--method", "POST"]
+    assert "repos/org/orders/pulls/7/reviews" in args
+    assert json.loads(run.call_args.kwargs["input"]) == {
+        "commit_id": "abc",
+        "event": "COMMENT",
+        "body": "### 1. Bug",
+    }
+
+
+def test_diff_is_the_reviewed_head_against_the_base(monkeypatch):
+    run = mock.Mock(return_value=completed("diff --git a/x b/x"))
+    monkeypatch.setattr(subprocess, "run", run)
+
+    assert github.diff(PR) == "diff --git a/x b/x"
+    assert "repos/org/orders/compare/main...abc" in run.call_args.args[0]
+
+
+def test_checkout_detaches_at_the_reviewed_head(monkeypatch, tmp_path):
+    (tmp_path / "org__orders" / ".git").mkdir(parents=True)
+    run = mock.Mock(return_value=completed())
+    monkeypatch.setattr(subprocess, "run", run)
+
+    path = github.checkout(tmp_path, PR)
+
+    assert path == tmp_path / "org__orders"
+    assert run.call_args.args[0] == [
+        "git",
+        "checkout",
+        "--quiet",
+        "--detach",
+        "--force",
+        "abc",
+    ]
+
+
+def test_checkout_of_a_head_gone_after_a_force_push_raises(
+    monkeypatch, tmp_path
+):
+    (tmp_path / "org__orders" / ".git").mkdir(parents=True)
+    run = mock.Mock(
+        side_effect=[completed(), completed(returncode=128, stderr="bad")]
+    )
+    monkeypatch.setattr(subprocess, "run", run)
+
+    with pytest.raises(RuntimeError, match="git checkout abc failed: bad"):
+        github.checkout(tmp_path, PR)
 
 
 def test_conversation_merges_comments_reviews_and_line_comments(monkeypatch):
@@ -113,8 +164,8 @@ def test_gh_that_hangs_raises_once_timed_out(monkeypatch):
     run = mock.Mock(side_effect=subprocess.TimeoutExpired("gh", 600))
     monkeypatch.setattr(subprocess, "run", run)
 
-    with pytest.raises(RuntimeError, match="gh pr diff 7 timed out"):
-        github.diff(github.PullRequest("org/orders", 7, "t", "u"))
+    with pytest.raises(RuntimeError, match="gh api .* timed out"):
+        github.diff(PR)
     assert run.call_args.kwargs["timeout"] == github.GH_TIMEOUT_SECONDS
 
 
@@ -122,8 +173,8 @@ def test_gh_failure_raises_with_the_reason(monkeypatch):
     run = mock.Mock(return_value=completed(returncode=1, stderr="not found"))
     monkeypatch.setattr(subprocess, "run", run)
 
-    with pytest.raises(RuntimeError, match="gh pr diff 7 failed: not found"):
-        github.diff(github.PullRequest("org/orders", 7, "t", "u"))
+    with pytest.raises(RuntimeError, match="gh api .* failed: not found"):
+        github.diff(PR)
 
 
 @pytest.mark.parametrize(

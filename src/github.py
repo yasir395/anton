@@ -38,6 +38,7 @@ class PullRequest:
     body: str = ""
     branch: str = ""
     head: str = ""
+    base: str = ""  # the branch it merges into
 
 
 def _gh(*args: str, cwd: pathlib.Path | None = None, stdin: str = "") -> str:
@@ -90,7 +91,7 @@ def review_requests(owner: str) -> list[PullRequest]:
                 "--repo",
                 repo,
                 "--json",
-                "body,headRefName,headRefOid",
+                "body,headRefName,headRefOid,baseRefName",
             )
         )
         requests.append(
@@ -102,14 +103,20 @@ def review_requests(owner: str) -> list[PullRequest]:
                 body=details["body"],
                 branch=details["headRefName"],
                 head=details["headRefOid"],
+                base=details["baseRefName"],
             )
         )
     return requests
 
 
 def diff(pr: PullRequest) -> str:
-    """Returns the pull request's diff."""
-    return _gh("pr", "diff", str(pr.number), "--repo", pr.repo)
+    """Returns the pull request's diff at `pr.head`, as GitHub shows it."""
+    return _gh(
+        "api",
+        f"repos/{pr.repo}/compare/{pr.base}...{pr.head}",
+        "--header",
+        "Accept: application/vnd.github.diff",
+    )
 
 
 def _items(path: str, cwd: pathlib.Path | None = None) -> list[dict]:
@@ -161,35 +168,55 @@ def conversation(pr: PullRequest) -> str:
     )
 
 
+def _detach(path: pathlib.Path, commit: str) -> None:
+    completed = subprocess.run(
+        ["git", "checkout", "--quiet", "--detach", "--force", commit],
+        cwd=path,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=GH_TIMEOUT_SECONDS,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"git checkout {commit} failed: {completed.stderr.strip()}"
+        )
+
+
 def checkout(root: pathlib.Path, pr: PullRequest) -> pathlib.Path:
-    """Puts the pull request's head in its repo's clone under `root`.
+    """Puts `pr.head` in its repo's clone under `root`.
+
+    The head listed when the poll began, not a newer push, so the review
+    reads what it is posted on.
 
     Returns:
-        The clone, detached at the pull request's head.
+        The clone, detached at `pr.head`.
     """
     path = root / pr.repo.replace("/", "__")
     if not (path / ".git").exists():
         root.mkdir(parents=True, exist_ok=True)
         _gh("repo", "clone", pr.repo, str(path.resolve()))
     _gh("pr", "checkout", str(pr.number), "--detach", "--force", cwd=path)
+    _detach(path, pr.head)
     return path
 
 
 def post_review(pr: PullRequest, body: str) -> None:
-    """Posts `body` as a comment-only review, which never approves or blocks.
+    """Posts `body` on `pr.head` as a comment-only review.
 
-    The review also answers the maintainer's review request.
+    A comment-only review never approves or blocks, and it answers the
+    maintainer's review request.
     """
     _gh(
-        "pr",
-        "review",
-        str(pr.number),
-        "--repo",
-        pr.repo,
-        "--comment",
-        "--body-file",
+        "api",
+        "--method",
+        "POST",
+        f"repos/{pr.repo}/pulls/{pr.number}/reviews",
+        "--input",
         "-",
-        stdin=body,
+        stdin=json.dumps(
+            {"commit_id": pr.head, "event": "COMMENT", "body": body}
+        ),
     )
 
 

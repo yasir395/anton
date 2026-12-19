@@ -1,8 +1,9 @@
 """A retrospective of each ticket's run: `uv run python -m src.retro`.
 
 Reads the event log and prints, per ticket, where the time went, how often
-each stage ran and every anomaly. Findings worth fixing go in
-docs/improvements.md, the ledger of what was learned and what is still open.
+each stage ran and every anomaly, then what the PR reviewer did. Findings
+worth fixing go in docs/improvements.md, the ledger of what was learned and
+what is still open.
 
 Usage: `python -m src.retro [days] [title or id part]`, default 7 days.
 """
@@ -178,6 +179,90 @@ class Retro:
         return "\n".join(lines) + "\n"
 
 
+class Reviews:
+    """The PR reviewer's events, summed up: reviews, findings, failures."""
+
+    def __init__(self, events: list[dict]) -> None:
+        self.events = events
+
+    def _named(self, name: str) -> list[dict]:
+        return [event for event in self.events if event["event"] == name]
+
+    def _posted(self) -> list[str]:
+        seen: set[str] = set()
+        first = again = 0
+        cost = collections.Counter()
+        for event in self._named("pr_review_posted"):
+            kind = "re-reviews" if event["pr"] in seen else "first reviews"
+            seen.add(event["pr"])
+            first += kind == "first reviews"
+            again += kind == "re-reviews"
+            cost[kind] += event.get("cost_usd") or 0
+        return [
+            f"{first + again} reviews on {len(seen)} pull requests,"
+            f" ${sum(cost.values()):.0f}: {first} first reviews"
+            f" ${cost['first reviews']:.0f}, {again} re-reviews"
+            f" ${cost['re-reviews']:.0f}"
+        ]
+
+    def _findings(self) -> list[str]:
+        checked: collections.Counter = collections.Counter()
+        confirmed: collections.Counter = collections.Counter()
+        for event in self._named("review_finding_checked"):
+            reviewer = event.get("reviewer", "(not logged)")
+            checked[reviewer] += 1
+            confirmed[reviewer] += bool(event.get("valid"))
+        merged = sum(
+            event["found"] - event["kept"]
+            for event in self._named("review_findings_merged")
+        )
+        return [
+            f"Findings confirmed of checked: {confirmed.total()} of"
+            f" {checked.total()}; duplicates merged before the check:"
+            f" {merged}",
+            *(
+                f"- {reviewer}: {confirmed[reviewer]} of {count}"
+                for reviewer, count in checked.most_common()
+            ),
+        ]
+
+    def _failures(self) -> list[str]:
+        failed: collections.Counter = collections.Counter()
+        for event in self.events:
+            if event["event"] not in {
+                "pr_review_failed",
+                "pr_review_poll_failed",
+            }:
+                continue
+            reason = event.get("error") or event.get("exc") or "?"
+            last = reason.strip().splitlines()[-1]
+            failed[" ".join(last.split())[:DETAIL_CHARS]] += 1
+        return [
+            f"Failures: {failed.total()}",
+            *(
+                f"- {count} x {reason}"
+                for reason, count in failed.most_common()
+            ),
+        ]
+
+    def render(self) -> str:
+        """Returns the summary as Markdown."""
+        lines = ["## Pull request reviews", *self._posted(), ""]
+        lines += [*self._findings(), "", *self._failures()]
+        return "\n".join(lines) + "\n"
+
+
+def reviews(db_path: pathlib.Path, since: datetime.datetime) -> Reviews:
+    """Returns the PR reviewer's events after `since`, oldest first."""
+    with sqlite3.connect(db_path) as db:
+        rows = db.execute(
+            "SELECT data FROM events WHERE ts >= ? AND (ticket_id LIKE"
+            " 'https://%' OR event = 'pr_review_poll_failed') ORDER BY id",
+            (since.isoformat(sep=" "),),
+        ).fetchall()
+    return Reviews([json.loads(data) for (data,) in rows])
+
+
 def retros(
     db_path: pathlib.Path, since: datetime.datetime, match: str = ""
 ) -> list[Retro]:
@@ -211,6 +296,9 @@ def main() -> None:
     since = datetime.datetime.now() - datetime.timedelta(days=days)
     for retro in retros(logs.EVENTS_DB, since, match):
         print(retro.render())
+    found = reviews(logs.EVENTS_DB, since)
+    if found.events and not match:
+        print(found.render())
 
 
 if __name__ == "__main__":

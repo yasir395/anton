@@ -38,7 +38,7 @@ def clear() -> None:
 
 
 def fields(record: logging.LogRecord) -> dict:
-    """Returns the record as an event: its message and `extra` fields."""
+    """Returns the record as an event: message, `extra` fields, traceback."""
     event = {
         "ts": datetime.datetime.fromtimestamp(record.created).isoformat(
             sep=" ", timespec="milliseconds"
@@ -52,6 +52,8 @@ def fields(record: logging.LogRecord) -> dict:
         for key, value in vars(record).items()
         if key not in _RECORD_ATTRS
     )
+    if record.exc_info:
+        event["exc"] = logging.Formatter().formatException(record.exc_info)
     return event
 
 
@@ -71,10 +73,7 @@ class JsonFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         """Returns the record as a JSON line."""
-        event = fields(record)
-        if record.exc_info:
-            event["exc"] = self.formatException(record.exc_info)
-        return json.dumps(event, default=str)
+        return json.dumps(fields(record), default=str)
 
 
 class SqliteHandler(logging.Handler):

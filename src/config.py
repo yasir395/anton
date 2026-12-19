@@ -19,8 +19,9 @@ COMPLEXITIES = ("low", "medium", "high")
 # Claude Code's effort levels; an agent without one gets its model's default.
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # The review agents that may run on their own model (findings.Panel):
-# the convention reviewers and their checks, and the PR reviewer's triage.
-ROLES = ("conventions", "triage")
+# the convention reviewers and their checks, the PR reviewer's triage,
+# and the grouping of duplicate findings.
+ROLES = ("conventions", "triage", "dedupe")
 # The agents that may query [databases]: gathering evidence is RCA's job.
 DATABASE_AGENTS = ("rca",)
 

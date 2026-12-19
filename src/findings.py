@@ -170,6 +170,29 @@ _VERDICT = {
     },
     "required": ["valid", "reason"],
 }
+_SAME = """\
+Several reviewers looked at one change independently and reported the
+numbered findings below. Group the findings that describe the same
+problem: the same cause, so that one fix settles them all, even when they
+name different lines or files. A finding unlike the others is a group of
+its own; every number goes in exactly one group. Judge from the findings
+alone: do not read or edit anything.
+
+{findings}"""
+_GROUPS = {
+    "type": "object",
+    "properties": {
+        "groups": {
+            "type": "array",
+            "items": {
+                "type": "array",
+                "items": {"type": "integer"},
+                "minItems": 1,
+            },
+        }
+    },
+    "required": ["groups"],
+}
 
 
 def render(review: dict) -> str:
@@ -258,7 +281,9 @@ class Panel:
         ]
         if total.error:
             return total
-        found = self._unique(found)
+        found = self._merged(total, self._unique(found), cwd)
+        if total.error:
+            return total
         verdicts = self._parallel(
             [
                 (
@@ -372,6 +397,44 @@ class Panel:
             ) < SEVERITIES.index(best[key][1]["severity"]):
                 best[key] = (reviewer, finding)
         return list(best.values())
+
+    def _merged(
+        self,
+        total: base_runner.AgentResult,
+        found: list[tuple[Reviewer, dict]],
+        cwd: pathlib.Path,
+    ) -> list[tuple[Reviewer, dict]]:
+        """Keeps the most severe finding of each group naming one problem."""
+        if len(found) <= 1:
+            return found
+        numbered = "\n\n".join(
+            f"{number}. {json.dumps(finding, indent=2)}"
+            for number, (_, finding) in enumerate(found)
+        )
+        answer = self.roles.get("dedupe", self.runner).run(
+            _SAME.format(findings=numbered), cwd, _GROUPS
+        )
+        output = self._spend(total, answer)
+        if output is None:
+            return []
+        groups = output["groups"]
+        numbers = sorted(number for group in groups for number in group)
+        if numbers != list(range(len(found))):
+            total.error = total.error or (
+                f"duplicate groups do not hold each finding once: {groups}"
+            )
+            return []
+        logger.info(
+            "review_findings_merged",
+            extra={"found": len(found), "kept": len(groups)},
+        )
+        return [
+            min(
+                (found[number] for number in group),
+                key=lambda item: SEVERITIES.index(item[1]["severity"]),
+            )
+            for group in groups
+        ]
 
     def _confirmed(
         self,

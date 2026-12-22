@@ -77,11 +77,11 @@ def _events(db_path: pathlib.Path) -> list[dict]:
 def summary(
     db_path: pathlib.Path, now: datetime.datetime | None = None
 ) -> dict:
-    """Returns the tickets, totals, human queue and recent events.
+    """Returns the tickets, today's totals, human queue and recent events.
 
     Args:
         db_path: The event log.
-        now: The time overdue waits and a silent poller are measured
+        now: The time today, overdue waits and a silent poller are measured
             against; defaults to the current time.
     """
     if not db_path.exists():
@@ -111,6 +111,7 @@ def summary(
                 "cost_usd": 0.0,
                 "loop_backs": 0,
                 "last_event": "",
+                "started": event["ts"],
                 "since": event["ts"],
             },
         )
@@ -129,10 +130,19 @@ def summary(
             ticket["loop_backs"] += 1
     rows_ = list(tickets.values())
     parse = datetime.datetime.fromisoformat
+    today = now.date().isoformat()
+    used_today = [
+        event
+        for event in events
+        if event["event"] == "agent_finished"
+        and event.get("ticket_id")
+        and event["ts"].startswith(today)
+    ]
     return {
+        "today": today,
         "tickets": rows_,
         "totals": {
-            key: sum(ticket[key] for ticket in rows_)
+            key: sum(event.get(key, 0) for event in used_today)
             for key in ("tokens_in", "tokens_out", "cost_usd")
         },
         "queue": [
@@ -409,8 +419,8 @@ body { background: var(--bg); color: var(--fg); margin: 0;
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
 a { color: inherit; text-decoration: none; }
 a:hover { color: var(--accent); }
-a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent);
-  outline-offset: 2px; }
+a:focus-visible, summary:focus-visible, button:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; }
 nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px;
   padding: 12px 16px; background: var(--panel);
   border-bottom: 1px solid var(--line); }
@@ -472,6 +482,9 @@ details + details { border-top: 1px solid var(--line); }
 summary { padding: 10px 14px; cursor: pointer; font-weight: 600; }
 pre { white-space: pre-wrap; margin: 0; padding: 12px 14px;
   font: 12px/1.5 var(--mono); border-top: 1px solid var(--line); }
+button { margin-top: 8px; padding: 6px 14px; font: inherit; color: inherit;
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; cursor: pointer; }
 .board { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; }
 .column { flex: 0 0 16em; display: flex; flex-direction: column; gap: 8px; }
 .column header { padding-bottom: 6px; border-bottom: 2px solid var(--line); }
@@ -558,33 +571,59 @@ _PAGE = _page(
 <p id="silent" class="banner bad" hidden>No events for a long time: the
 poller may have stopped or hung.</p>
 <div class="kpis">
-  <div class="kpi"><small>Tickets</small><strong id="k-tickets" class="num">
-    0</strong><span id="k-tickets-sub"></span></div>
+  <div class="kpi"><small>Tickets today</small>
+    <strong id="k-tickets" class="num">0</strong>
+    <span id="k-tickets-sub"></span></div>
   <div class="kpi" id="k-waiting-box"><small>Waiting on you</small>
     <strong id="k-waiting" class="num">0</strong>
     <span id="k-waiting-sub"></span></div>
-  <div class="kpi"><small>Spend</small><strong id="k-spend" class="num">
+  <div class="kpi"><small>Spend today</small><strong id="k-spend" class="num">
     $0.00</strong><span>at API prices</span></div>
-  <div class="kpi"><small>Tokens</small><strong id="k-tokens" class="num">
+  <div class="kpi"><small>Tokens today</small><strong id="k-tokens" class="num">
     0</strong><span id="k-tokens-sub"></span></div>
 </div>
 <section><h2>Waiting for a human</h2><div id="queue"></div></section>
 <div class="cols">
-  <section><h2>Tickets</h2><div id="tickets"></div></section>
+  <section><h2>Tickets</h2><div id="tickets"></div>
+    <button id="more" hidden></button></section>
   <section><h2>Recent events</h2><div id="recent"></div></section>
 </div>
 </main>
 <script>
 const set = (id, text) => document.getElementById(id).textContent = text;
+const PAGE_SIZE = 20;
+let data, olderShown = 0;
+const activeToday = r => r.last_event.startsWith(data.today);
 const count = (rows, status) => rows.filter(r => r.status === status).length;
+// Tickets active today, then as many older ones as were asked for.
+function showTickets() {
+  const rows = data.tickets.toSorted((a, b) =>
+    b.started.localeCompare(a.started));
+  const today = rows.filter(activeToday);
+  const older = rows.filter(r => !activeToday(r));
+  const hidden = older.length - olderShown;
+  document.getElementById("tickets").innerHTML = table(
+    [...today, ...older.slice(0, olderShown)].map(r =>
+      ({...r, started: r.started.slice(0, 16), cost: usd(r.cost_usd)})),
+    [["title", "Ticket"], ["started", "Started"], ["stage", "Stage"],
+     ["status", "Status"], ["loop_backs", "Loop-backs"], ["cost", "Cost"]],
+    ["title"]);
+  const more = document.getElementById("more");
+  more.hidden = hidden <= 0;
+  more.textContent = `Show more (${hidden} older)`;
+}
+document.getElementById("more").onclick = () => {
+  olderShown += PAGE_SIZE;
+  showTickets();
+};
 async function refresh() {
-  const data = await (await load("api/summary")).json();
-  const t = data.totals, rows = data.tickets;
+  data = await (await load("api/summary")).json();
+  const t = data.totals, rows = data.tickets.filter(activeToday);
   document.getElementById("silent").hidden = !data.silent;
   set("k-tickets", rows.length);
   set("k-tickets-sub", rows.length
     ? `${count(rows, "running")} running · ${count(rows, "halted")} halted`
-    : "No events yet.");
+    : "none active");
   const overdue = data.queue.filter(r => r.overdue).length;
   set("k-waiting", data.queue.length);
   set("k-waiting-sub", overdue ? `${overdue} overdue` : "none overdue");
@@ -598,10 +637,7 @@ async function refresh() {
     data.queue.map(r => ({...r, late: r.overdue ? "overdue" : ""})),
     [["title", "Ticket"], ["stage", "Stage"], ["since", "Waiting since"],
      ["late", ""]]);
-  document.getElementById("tickets").innerHTML = table(
-    rows.map(r => ({...r, cost: usd(r.cost_usd)})),
-    [["title", "Ticket"], ["stage", "Stage"], ["status", "Status"],
-     ["loop_backs", "Loop-backs"], ["cost", "Cost"]]);
+  showTickets();
   document.getElementById("recent").innerHTML = data.recent.length
     ? '<div class="card feed">' + data.recent.map(e =>
       `<div><span class="mono" title="${esc(e.ts)}">`

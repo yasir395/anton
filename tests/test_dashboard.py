@@ -70,6 +70,40 @@ def test_summary_rolls_up_each_ticket(tmp_path):
     assert data["recent"][0]["event"] == "pipeline_halted"
 
 
+def test_ticket_started_at_its_first_event(tmp_path):
+    db = tmp_path / "events.db"
+    handler = logs.SqliteHandler(db)
+    log(handler, "stage_started", ticket_id="t1", created=0)
+    log(handler, "pipeline_halted", ticket_id="t1", created=86400 * 2)
+    now = datetime.datetime(2026, 12, 22, 9)
+
+    data = dashboard.summary(db, now)
+
+    first = datetime.datetime.fromtimestamp(0).isoformat(" ", "milliseconds")
+    assert data["tickets"][0]["started"] == first
+    assert data["today"] == "2026-12-22"
+
+
+def test_totals_count_only_what_was_used_today(tmp_path):
+    db = tmp_path / "events.db"
+    handler = logs.SqliteHandler(db)
+    now = datetime.datetime(2026, 12, 22, 9)
+    for days_ago, cost in ((1, 2.0), (0, 0.5)):
+        created = (now - datetime.timedelta(days=days_ago)).timestamp()
+        log(
+            handler,
+            "agent_finished",
+            ticket_id="t1",
+            cost_usd=cost,
+            created=created,
+        )
+
+    data = dashboard.summary(db, now)
+
+    assert data["totals"]["cost_usd"] == 0.5
+    assert data["tickets"][0]["cost_usd"] == 2.5
+
+
 def test_finished_ticket_is_ready_for_testing(tmp_path):
     db = tmp_path / "events.db"
     handler = logs.SqliteHandler(db)

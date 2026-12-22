@@ -413,6 +413,22 @@ def test_resumed_ticket_without_its_scratch_folder_halts(tmp_path):
     assert not (tmp_path / "issue-1").exists()
 
 
+def test_pickup_that_fails_reading_comments_can_resume(tmp_path):
+    ticket = make_ticket()
+    stages = make_stages()
+    scratch = tmp_path / "issue-1"
+    scratch.mkdir()
+    (scratch / "design.md").write_text("an earlier run")
+    client = make_client()
+    client.get_comments.side_effect = RuntimeError("Linear is down")
+    with pytest.raises(RuntimeError, match="Linear is down"):
+        orchestrator.Orchestrator(client, stages, None, tmp_path).implement(
+            ticket
+        )
+
+    assert list(scratch.iterdir()) == []
+
+
 def test_ticket_a_tester_moves_back_to_in_progress_reruns_code(tmp_path):
     ticket = make_ticket()  # In Progress, as a tester moved it from testing
     ticket.stage = Stage.MERGE

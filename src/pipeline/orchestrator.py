@@ -141,15 +141,14 @@ class Orchestrator:
 
     def _context(self, ticket: schema.Ticket) -> base_stage.TicketContext:
         """Returns the ticket's context, its scratch folder ready."""
-        ctx = base_stage.TicketContext(
-            ticket,
-            self.scratch_root / ticket.id,
-            self.client.get_comments(ticket.id),
-        )
-        ctx.scratch_dir.mkdir(parents=True, exist_ok=True)
+        scratch_dir = self.scratch_root / ticket.id
+        # Before calling Linear: if that fails, the ticket resumes from here.
+        scratch_dir.mkdir(parents=True, exist_ok=True)
         if ticket.stage is None:
-            self._start_fresh(ctx.scratch_dir)
-        return ctx
+            self._start_fresh(scratch_dir)
+        return base_stage.TicketContext(
+            ticket, scratch_dir, self.client.get_comments(ticket.id)
+        )
 
     def _implement(self, ticket: schema.Ticket) -> None:
         if ticket.stage and not (self.scratch_root / ticket.id).is_dir():

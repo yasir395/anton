@@ -337,7 +337,7 @@ Per ticket + per stage: tokens in/out, wall-clock duration, model used, gate out
 **What:** a view of live activity, token totals, per-ticket timeline.
 
 **How:** simplest free path — a small local web app (Flask/FastAPI + a single HTML page, or Streamlit) reading the SQLite log. Show: active tickets and their stage, token/cost rollups per ticket and total, recent events, gate queue (what's awaiting human review).
-**Done:** `uv run python -m src.dashboard` serves http://127.0.0.1:8765 (stdlib only, this machine only): totals, the human queue, each ticket's stage, status, tokens, cost and loop-backs, and recent events, refreshed every 5s.
+**Done:** `uv run python -m src.dashboard` serves http://127.0.0.1:8765 (stdlib only, this machine only): today's totals, the human queue, each ticket's start, stage, status, cost and loop-backs (those active today, newest first; older ones behind "Show more"), and recent events, refreshed every 5s.
 
 ### 6d. Test
 Run a ticket through and confirm the dashboard reflects each transition and token count.
